@@ -1,0 +1,77 @@
+# SayIt
+
+SayIt is a small native macOS dictation app. The current MVP records a short clip, transcribes it, and shows the text in the app window. Text insertion into the active app is intentionally left for the next stage.
+
+## Current MVP
+
+- Menu bar app with a transcript window.
+- Regular Dock icon plus a menu bar control.
+- Custom blue microphone Dock icon.
+- Record/stop from the window, menu bar, `Cmd+Shift+D`, or by pressing `Control + Command`.
+- Automatically copies the latest transcription to the clipboard.
+- Persistent transcription history with configurable retention.
+- OpenAI backend using `gpt-4o-mini-transcribe` by default.
+- Local backend for an OpenAI-compatible Whisper endpoint on your LAN.
+- Polish-first prompt with support for English technical vocabulary.
+- API key stored in local app preferences for this development build.
+
+## Run
+
+For microphone permissions, prefer running the packaged app bundle:
+
+```bash
+./Scripts/package-app.sh
+open build/SayIt.app
+```
+
+You can also build from SwiftPM:
+
+```bash
+swift build
+```
+
+## OpenAI backend
+
+1. Open SayIt.
+2. Select `OpenAI`.
+3. Paste your OpenAI API key.
+4. Keep the default model `gpt-4o-mini-transcribe`, or use `gpt-4o-transcribe` for higher quality.
+5. Set language to `Polish` for your main workflow.
+
+The prompt field is seeded with technical terms like `MVP`, `API`, `Swift`, `macOS`, and `Whisper`. Add your own terms separated by commas.
+
+## History
+
+SayIt saves completed transcriptions in:
+
+```text
+~/Library/Application Support/SayIt/transcription-history.json
+```
+
+Use `Keep history` to choose how long entries are retained: 1 day, 3 days, 1 week, 1 month, 6 months, or forever.
+
+## Local Whisper backend
+
+Run a local Whisper server that exposes an OpenAI-compatible transcription endpoint, then set SayIt's backend to `Local Whisper`.
+
+Default endpoint:
+
+```text
+http://127.0.0.1:8080/v1/audio/transcriptions
+```
+
+For another machine on your network, replace `127.0.0.1` with that machine's IP address.
+
+## Permissions
+
+SayIt needs:
+
+- Microphone permission for recording.
+- Accessibility permission may be needed for the global `Control + Command` hotkey.
+
+If the global hotkey does not work, open System Settings and enable SayIt under Privacy & Security > Accessibility.
+
+## Next stage
+
+- Add a dedicated post-processing pass for punctuation, casing, and technical vocabulary.
+- Add streaming transcription for lower latency.

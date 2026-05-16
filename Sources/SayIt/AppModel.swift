@@ -1,0 +1,331 @@
+import AppKit
+import Combine
+import Foundation
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var backend: TranscriptionBackend {
+        didSet { defaults.set(backend.rawValue, forKey: DefaultsKey.backend) }
+    }
+
+    @Published var language: TranscriptionLanguage {
+        didSet { defaults.set(language.rawValue, forKey: DefaultsKey.language) }
+    }
+
+    @Published var openAIAPIKey: String {
+        didSet { defaults.set(openAIAPIKey, forKey: DefaultsKey.openAIAPIKey) }
+    }
+
+    @Published var openAIModel: String {
+        didSet { defaults.set(openAIModel, forKey: DefaultsKey.openAIModel) }
+    }
+
+    @Published var localEndpoint: String {
+        didSet { defaults.set(localEndpoint, forKey: DefaultsKey.localEndpoint) }
+    }
+
+    @Published var localModel: String {
+        didSet { defaults.set(localModel, forKey: DefaultsKey.localModel) }
+    }
+
+    @Published var technicalTerms: String {
+        didSet { defaults.set(technicalTerms, forKey: DefaultsKey.technicalTerms) }
+    }
+
+    @Published var enableFormattingPrompt: Bool {
+        didSet { defaults.set(enableFormattingPrompt, forKey: DefaultsKey.enableFormattingPrompt) }
+    }
+
+    @Published var globalHotKeyEnabled: Bool {
+        didSet { defaults.set(globalHotKeyEnabled, forKey: DefaultsKey.globalHotKeyEnabled) }
+    }
+
+    @Published var historyRetention: HistoryRetention {
+        didSet {
+            defaults.set(historyRetention.rawValue, forKey: DefaultsKey.historyRetention)
+            pruneAndSaveHistory()
+        }
+    }
+
+    @Published private(set) var isRecording = false
+    @Published private(set) var isTranscribing = false
+    @Published private(set) var statusMessage = "Ready"
+    @Published private(set) var elapsedTimeText = "00:00"
+    @Published private(set) var accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+    @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
+    @Published private(set) var history: [TranscriptionHistoryEntry] = []
+    @Published var transcript = ""
+    @Published var lastError: String?
+
+    private let defaults = UserDefaults.standard
+    private let recorder = AudioRecorder()
+    private let transcriptionClient = TranscriptionClient()
+    private let hotKeyMonitor = HotKeyMonitor()
+    private let historyStore = HistoryStore()
+    private var recordingStartedAt: Date?
+    private var elapsedTimer: Timer?
+
+    init() {
+        backend = TranscriptionBackend(rawValue: defaults.string(forKey: DefaultsKey.backend) ?? "") ?? .openAI
+        language = TranscriptionLanguage(rawValue: defaults.string(forKey: DefaultsKey.language) ?? "") ?? .polish
+        openAIAPIKey = defaults.string(forKey: DefaultsKey.openAIAPIKey) ?? ""
+        openAIModel = defaults.string(forKey: DefaultsKey.openAIModel) ?? "gpt-4o-mini-transcribe"
+        localEndpoint = defaults.string(forKey: DefaultsKey.localEndpoint) ?? "http://127.0.0.1:8080/v1/audio/transcriptions"
+        localModel = defaults.string(forKey: DefaultsKey.localModel) ?? "whisper-1"
+        technicalTerms = defaults.string(forKey: DefaultsKey.technicalTerms) ?? "MVP, API, OpenAI, Swift, macOS, backend, frontend, GitHub, pull request, Whisper, Wispr Flow"
+        enableFormattingPrompt = defaults.object(forKey: DefaultsKey.enableFormattingPrompt) as? Bool ?? true
+        globalHotKeyEnabled = defaults.object(forKey: DefaultsKey.globalHotKeyEnabled) as? Bool ?? true
+        historyRetention = HistoryRetention(rawValue: defaults.string(forKey: DefaultsKey.historyRetention) ?? "") ?? .oneWeek
+        history = historyStore.load(retention: historyRetention)
+    }
+
+    func startHotKeyMonitor() {
+        hotKeyMonitor.onHotKeyChanged = { [weak self] isPressed in
+            Task { @MainActor in
+                guard let self, self.globalHotKeyEnabled else { return }
+
+                if isPressed {
+                    await self.startRecording()
+                } else {
+                    await self.stopRecordingAndTranscribe()
+                }
+            }
+        }
+
+        hotKeyMonitor.onDiagnosticChanged = { [weak self] diagnostic in
+            Task { @MainActor in
+                self?.hotKeyDiagnostic = diagnostic
+            }
+        }
+
+        setHotKeyEnabled(globalHotKeyEnabled)
+    }
+
+    func setHotKeyEnabled(_ isEnabled: Bool) {
+        globalHotKeyEnabled = isEnabled
+
+        if isEnabled {
+            accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+            hotKeyMonitor.start()
+        } else {
+            hotKeyMonitor.stop()
+            hotKeyDiagnostic = "Hotkey monitor disabled."
+        }
+    }
+
+    func requestAccessibilityPermission() {
+        accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: true)
+        if globalHotKeyEnabled {
+            hotKeyMonitor.start()
+        }
+    }
+
+    func toggleRecording() async {
+        if isRecording {
+            await stopRecordingAndTranscribe()
+        } else {
+            await startRecording()
+        }
+    }
+
+    func startRecording() async {
+        guard !isRecording, !isTranscribing else { return }
+
+        do {
+            let hasPermission = await recorder.requestMicrophonePermission()
+            guard hasPermission else {
+                statusMessage = "Microphone permission is required."
+                lastError = "Please allow microphone access for SayIt in System Settings."
+                return
+            }
+
+            try recorder.start()
+            isRecording = true
+            recordingStartedAt = Date()
+            statusMessage = "Recording. Press Control + Command again or Stop to transcribe."
+            startElapsedTimer()
+        } catch {
+            statusMessage = "Recording failed."
+            lastError = error.localizedDescription
+        }
+    }
+
+    func stopRecordingAndTranscribe() async {
+        guard isRecording else { return }
+
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        elapsedTimeText = "00:00"
+        isRecording = false
+        let recordedDuration = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+        recordingStartedAt = nil
+
+        guard let audioURL = recorder.stop() else {
+            statusMessage = "No recording was captured."
+            return
+        }
+
+        guard recordedDuration >= RecordingRules.minimumDuration else {
+            try? FileManager.default.removeItem(at: audioURL)
+            statusMessage = "Recording ignored because it was too short."
+            return
+        }
+
+        await transcribe(audioURL: audioURL)
+    }
+
+    func clearTranscript() {
+        transcript = ""
+        statusMessage = "Transcript cleared."
+    }
+
+    func clearHistory() {
+        history = []
+        historyStore.save(history, retention: historyRetention)
+        statusMessage = "History cleared."
+    }
+
+    func copyTranscriptToPasteboard() {
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        copyTextToPasteboard(trimmed)
+        statusMessage = "Transcript copied to clipboard."
+    }
+
+    func copyHistoryEntryToPasteboard(_ entry: TranscriptionHistoryEntry) {
+        copyTextToPasteboard(entry.text)
+        statusMessage = "History item copied to clipboard."
+    }
+
+    func restoreHistoryEntry(_ entry: TranscriptionHistoryEntry) {
+        if transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            transcript = entry.text
+        } else {
+            transcript += "\n\n" + entry.text
+        }
+        copyTextToPasteboard(entry.text)
+        statusMessage = "History item restored and copied to clipboard."
+    }
+
+    private func transcribe(audioURL: URL) async {
+        isTranscribing = true
+        statusMessage = "Transcribing..."
+
+        do {
+            let prompt = PromptBuilder.makePrompt(
+                language: language,
+                technicalTerms: technicalTerms,
+                includeFormattingHints: enableFormattingPrompt
+            )
+
+            let request = TranscriptionRequest(
+                audioURL: audioURL,
+                backend: backend,
+                language: language,
+                model: selectedModel,
+                endpointURL: try selectedEndpointURL(),
+                apiKey: backend == .openAI ? openAIAPIKey : nil,
+                prompt: prompt
+            )
+
+            let text = try await transcriptionClient.transcribe(request)
+            let insertedText = appendTranscript(text)
+
+            if insertedText.isEmpty {
+                statusMessage = "Transcription returned no text."
+            } else {
+                addHistoryEntry(insertedText)
+                copyTextToPasteboard(insertedText)
+                statusMessage = "Transcription copied to clipboard."
+            }
+        } catch {
+            statusMessage = "Transcription failed."
+            lastError = error.localizedDescription
+        }
+
+        isTranscribing = false
+        try? FileManager.default.removeItem(at: audioURL)
+    }
+
+    private func appendTranscript(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        if transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            transcript = trimmed
+        } else {
+            transcript += "\n\n" + trimmed
+        }
+
+        return trimmed
+    }
+
+    private func copyTextToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func addHistoryEntry(_ text: String) {
+        let entry = TranscriptionHistoryEntry(text: text)
+        history.insert(entry, at: 0)
+        pruneAndSaveHistory()
+    }
+
+    private func pruneAndSaveHistory() {
+        history = historyStore.prune(history, retention: historyRetention)
+        historyStore.save(history, retention: historyRetention)
+    }
+
+    private var selectedModel: String {
+        switch backend {
+        case .openAI:
+            openAIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .local:
+            localModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private func selectedEndpointURL() throws -> URL {
+        switch backend {
+        case .openAI:
+            return URL(string: "https://api.openai.com/v1/audio/transcriptions")!
+        case .local:
+            let trimmed = localEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: trimmed), !trimmed.isEmpty else {
+                throw SayItError.invalidEndpointURL
+            }
+
+            return url
+        }
+    }
+
+    private func startElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let startedAt = self.recordingStartedAt else { return }
+                let elapsed = Int(Date().timeIntervalSince(startedAt))
+                self.elapsedTimeText = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
+            }
+        }
+    }
+
+}
+
+private enum DefaultsKey {
+    static let backend = "backend"
+    static let language = "language"
+    static let openAIAPIKey = "openAIAPIKey"
+    static let openAIModel = "openAIModel"
+    static let localEndpoint = "localEndpoint"
+    static let localModel = "localModel"
+    static let technicalTerms = "technicalTerms"
+    static let enableFormattingPrompt = "enableFormattingPrompt"
+    static let globalHotKeyEnabled = "globalHotKeyEnabled"
+    static let historyRetention = "historyRetention"
+}
+
+private enum RecordingRules {
+    static let minimumDuration: TimeInterval = 0.45
+}
