@@ -12,7 +12,6 @@ struct SayItApp: App {
                 .frame(minWidth: 860, minHeight: 620)
                 .onAppear {
                     appDelegate.model = model
-                    model.startHotKeyMonitor()
                 }
         }
         .commands {

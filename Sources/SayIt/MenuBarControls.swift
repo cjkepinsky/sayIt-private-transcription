@@ -21,6 +21,8 @@ struct MenuBarControls: View {
         }
         .disabled(model.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
+        Toggle("Try Paste After Copying", isOn: $model.tryPasteAfterCopy)
+
         Divider()
 
         Button("Quit SayIt") {

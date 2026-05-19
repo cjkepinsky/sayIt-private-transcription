@@ -53,6 +53,10 @@ final class HotKeyMonitor {
         setHotKeyActive(false)
     }
 
+    func syncActiveStateFromApp(_ isActive: Bool) {
+        isHotKeyActive = isActive
+    }
+
     private func handle(_ event: NSEvent) {
         publishDiagnostic("Last modifier event: keyCode \(event.keyCode).")
         pollKeyState()

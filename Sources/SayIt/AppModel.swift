@@ -40,6 +40,10 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(globalHotKeyEnabled, forKey: DefaultsKey.globalHotKeyEnabled) }
     }
 
+    @Published var tryPasteAfterCopy: Bool {
+        didSet { defaults.set(tryPasteAfterCopy, forKey: DefaultsKey.tryPasteAfterCopy) }
+    }
+
     @Published var historyRetention: HistoryRetention {
         didSet {
             defaults.set(historyRetention.rawValue, forKey: DefaultsKey.historyRetention)
@@ -53,6 +57,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var elapsedTimeText = "00:00"
     @Published private(set) var accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
     @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
+    @Published private(set) var pasteDiagnostic = "Paste diagnostic has not run yet."
     @Published private(set) var history: [TranscriptionHistoryEntry] = []
     @Published var transcript = ""
     @Published var lastError: String?
@@ -62,8 +67,10 @@ final class AppModel: ObservableObject {
     private let transcriptionClient = TranscriptionClient()
     private let hotKeyMonitor = HotKeyMonitor()
     private let historyStore = HistoryStore()
+    private let pasteController = PasteController()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
+    private var dictationTargetApplication: NSRunningApplication?
 
     init() {
         backend = TranscriptionBackend(rawValue: defaults.string(forKey: DefaultsKey.backend) ?? "") ?? .openAI
@@ -75,8 +82,10 @@ final class AppModel: ObservableObject {
         technicalTerms = defaults.string(forKey: DefaultsKey.technicalTerms) ?? "MVP, API, OpenAI, Swift, macOS, backend, frontend, GitHub, pull request, Whisper, Wispr Flow"
         enableFormattingPrompt = defaults.object(forKey: DefaultsKey.enableFormattingPrompt) as? Bool ?? true
         globalHotKeyEnabled = defaults.object(forKey: DefaultsKey.globalHotKeyEnabled) as? Bool ?? true
+        tryPasteAfterCopy = defaults.object(forKey: DefaultsKey.tryPasteAfterCopy) as? Bool ?? true
         historyRetention = HistoryRetention(rawValue: defaults.string(forKey: DefaultsKey.historyRetention) ?? "") ?? .oneWeek
         history = historyStore.load(retention: historyRetention)
+        startHotKeyMonitor()
     }
 
     func startHotKeyMonitor() {
@@ -86,8 +95,12 @@ final class AppModel: ObservableObject {
 
                 if isPressed {
                     await self.startRecording()
+                    if !self.isRecording {
+                        self.hotKeyMonitor.syncActiveStateFromApp(false)
+                    }
                 } else {
                     await self.stopRecordingAndTranscribe()
+                    self.hotKeyMonitor.syncActiveStateFromApp(false)
                 }
             }
         }
@@ -123,8 +136,10 @@ final class AppModel: ObservableObject {
     func toggleRecording() async {
         if isRecording {
             await stopRecordingAndTranscribe()
+            hotKeyMonitor.syncActiveStateFromApp(false)
         } else {
             await startRecording()
+            hotKeyMonitor.syncActiveStateFromApp(isRecording)
         }
     }
 
@@ -132,8 +147,11 @@ final class AppModel: ObservableObject {
         guard !isRecording, !isTranscribing else { return }
 
         do {
+            dictationTargetApplication = captureDictationTargetApplication()
+            pasteDiagnostic = "Paste target captured: \(describe(application: dictationTargetApplication))"
             let hasPermission = await recorder.requestMicrophonePermission()
             guard hasPermission else {
+                dictationTargetApplication = nil
                 statusMessage = "Microphone permission is required."
                 lastError = "Please allow microphone access for SayIt in System Settings."
                 return
@@ -145,6 +163,7 @@ final class AppModel: ObservableObject {
             statusMessage = "Recording. Press Control + Command again or Stop to transcribe."
             startElapsedTimer()
         } catch {
+            dictationTargetApplication = nil
             statusMessage = "Recording failed."
             lastError = error.localizedDescription
         }
@@ -161,17 +180,21 @@ final class AppModel: ObservableObject {
         recordingStartedAt = nil
 
         guard let audioURL = recorder.stop() else {
+            dictationTargetApplication = nil
             statusMessage = "No recording was captured."
             return
         }
 
         guard recordedDuration >= RecordingRules.minimumDuration else {
+            dictationTargetApplication = nil
             try? FileManager.default.removeItem(at: audioURL)
             statusMessage = "Recording ignored because it was too short."
             return
         }
 
         await transcribe(audioURL: audioURL)
+        dictationTargetApplication = nil
+        hotKeyMonitor.syncActiveStateFromApp(false)
     }
 
     func clearTranscript() {
@@ -237,7 +260,15 @@ final class AppModel: ObservableObject {
             } else {
                 addHistoryEntry(insertedText)
                 copyTextToPasteboard(insertedText)
-                statusMessage = "Transcription copied to clipboard."
+                if tryPasteAfterCopy {
+                    let pasteResult = await pasteController.tryPaste(targetApplication: dictationTargetApplication)
+                    accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+                    pasteDiagnostic = pasteResult.diagnostics.displayText
+                    statusMessage = statusMessage(for: pasteResult)
+                } else {
+                    pasteDiagnostic = "Paste skipped because Try to paste after copying is off."
+                    statusMessage = "Transcription copied to clipboard."
+                }
             }
         } catch {
             statusMessage = "Transcription failed."
@@ -264,6 +295,49 @@ final class AppModel: ObservableObject {
     private func copyTextToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func captureDictationTargetApplication() -> NSRunningApplication? {
+        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
+              isExternalApplication(frontmostApplication) else {
+            return nil
+        }
+
+        return frontmostApplication
+    }
+
+    private func isExternalApplication(_ application: NSRunningApplication) -> Bool {
+        if application.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return false
+        }
+
+        if let ownBundleIdentifier = Bundle.main.bundleIdentifier,
+           application.bundleIdentifier == ownBundleIdentifier {
+            return false
+        }
+
+        return true
+    }
+
+    private func statusMessage(for pasteResult: PasteResult) -> String {
+        switch pasteResult {
+        case .attempted:
+            return "Transcription copied and paste attempted."
+        case .noExternalTarget:
+            return "Transcription copied to clipboard."
+        case .failed:
+            return "Transcription copied, but paste shortcut could not be sent."
+        }
+    }
+
+    private func describe(application: NSRunningApplication?) -> String {
+        guard let application else {
+            return "none"
+        }
+
+        let name = application.localizedName ?? "Unknown"
+        let bundleIdentifier = application.bundleIdentifier ?? "unknown.bundle"
+        return "\(name) [\(bundleIdentifier), pid \(application.processIdentifier)]"
     }
 
     private func addHistoryEntry(_ text: String) {
@@ -323,6 +397,7 @@ private enum DefaultsKey {
     static let technicalTerms = "technicalTerms"
     static let enableFormattingPrompt = "enableFormattingPrompt"
     static let globalHotKeyEnabled = "globalHotKeyEnabled"
+    static let tryPasteAfterCopy = "tryPasteAfterCopy"
     static let historyRetention = "historyRetention"
 }
 

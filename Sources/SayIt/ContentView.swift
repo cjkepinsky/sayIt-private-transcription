@@ -124,6 +124,8 @@ struct ContentView: View {
                         model.setHotKeyEnabled(newValue)
                     }
 
+                Toggle("Try to paste after copying", isOn: $model.tryPasteAfterCopy)
+
                 HStack {
                     Image(systemName: model.accessibilityTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(model.accessibilityTrusted ? .green : .orange)
@@ -142,6 +144,18 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: "Paste diagnostics")
+
+                    Text(model.pasteDiagnostic)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                }
 
                 Spacer(minLength: 12)
             }
