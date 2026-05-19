@@ -126,6 +126,8 @@ struct ContentView: View {
 
                 Toggle("Try to paste after copying", isOn: $model.tryPasteAfterCopy)
 
+                Toggle("Reduce speaker volume by 90% while recording", isOn: $model.reduceSpeakerVolumeWhileRecording)
+
                 HStack {
                     Image(systemName: model.accessibilityTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(model.accessibilityTrusted ? .green : .orange)
@@ -141,6 +143,11 @@ struct ContentView: View {
                 }
 
                 Text(model.hotKeyDiagnostic)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
+                Text(model.audioDuckingDiagnostic)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

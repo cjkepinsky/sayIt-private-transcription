@@ -44,6 +44,10 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(tryPasteAfterCopy, forKey: DefaultsKey.tryPasteAfterCopy) }
     }
 
+    @Published var reduceSpeakerVolumeWhileRecording: Bool {
+        didSet { defaults.set(reduceSpeakerVolumeWhileRecording, forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) }
+    }
+
     @Published var historyRetention: HistoryRetention {
         didSet {
             defaults.set(historyRetention.rawValue, forKey: DefaultsKey.historyRetention)
@@ -58,6 +62,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
     @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
     @Published private(set) var pasteDiagnostic = "Paste diagnostic has not run yet."
+    @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
     @Published private(set) var history: [TranscriptionHistoryEntry] = []
     @Published var transcript = ""
     @Published var lastError: String?
@@ -68,6 +73,7 @@ final class AppModel: ObservableObject {
     private let hotKeyMonitor = HotKeyMonitor()
     private let historyStore = HistoryStore()
     private let pasteController = PasteController()
+    private let audioDucker = AudioDucker()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
     private var dictationTargetApplication: NSRunningApplication?
@@ -83,6 +89,7 @@ final class AppModel: ObservableObject {
         enableFormattingPrompt = defaults.object(forKey: DefaultsKey.enableFormattingPrompt) as? Bool ?? true
         globalHotKeyEnabled = defaults.object(forKey: DefaultsKey.globalHotKeyEnabled) as? Bool ?? true
         tryPasteAfterCopy = defaults.object(forKey: DefaultsKey.tryPasteAfterCopy) as? Bool ?? true
+        reduceSpeakerVolumeWhileRecording = defaults.object(forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) as? Bool ?? true
         historyRetention = HistoryRetention(rawValue: defaults.string(forKey: DefaultsKey.historyRetention) ?? "") ?? .oneWeek
         history = historyStore.load(retention: historyRetention)
         startHotKeyMonitor()
@@ -157,12 +164,14 @@ final class AppModel: ObservableObject {
                 return
             }
 
+            duckSpeakerVolumeForRecording()
             try recorder.start()
             isRecording = true
             recordingStartedAt = Date()
             statusMessage = "Recording. Press Control + Command again or Stop to transcribe."
             startElapsedTimer()
         } catch {
+            restoreSpeakerVolumeAfterRecording()
             dictationTargetApplication = nil
             statusMessage = "Recording failed."
             lastError = error.localizedDescription
@@ -180,10 +189,12 @@ final class AppModel: ObservableObject {
         recordingStartedAt = nil
 
         guard let audioURL = recorder.stop() else {
+            restoreSpeakerVolumeAfterRecording()
             dictationTargetApplication = nil
             statusMessage = "No recording was captured."
             return
         }
+        restoreSpeakerVolumeAfterRecording()
 
         guard recordedDuration >= RecordingRules.minimumDuration else {
             dictationTargetApplication = nil
@@ -229,6 +240,13 @@ final class AppModel: ObservableObject {
         }
         copyTextToPasteboard(entry.text)
         statusMessage = "History item restored and copied to clipboard."
+    }
+
+    func restoreSpeakerVolumeIfNeeded() {
+        let report = audioDucker.restore()
+        if report.status != .skipped {
+            audioDuckingDiagnostic = report.displayText
+        }
     }
 
     private func transcribe(audioURL: URL) async {
@@ -295,6 +313,22 @@ final class AppModel: ObservableObject {
     private func copyTextToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func duckSpeakerVolumeForRecording() {
+        guard reduceSpeakerVolumeWhileRecording else {
+            audioDuckingDiagnostic = "Speaker volume reduction skipped because the setting is off."
+            return
+        }
+
+        audioDuckingDiagnostic = audioDucker.duck(by: AudioDucking.duckingAmount).displayText
+    }
+
+    private func restoreSpeakerVolumeAfterRecording() {
+        let report = audioDucker.restore()
+        if report.status != .skipped {
+            audioDuckingDiagnostic = report.displayText
+        }
     }
 
     private func captureDictationTargetApplication() -> NSRunningApplication? {
@@ -398,9 +432,14 @@ private enum DefaultsKey {
     static let enableFormattingPrompt = "enableFormattingPrompt"
     static let globalHotKeyEnabled = "globalHotKeyEnabled"
     static let tryPasteAfterCopy = "tryPasteAfterCopy"
+    static let reduceSpeakerVolumeWhileRecording = "reduceSpeakerVolumeWhileRecording"
     static let historyRetention = "historyRetention"
 }
 
 private enum RecordingRules {
     static let minimumDuration: TimeInterval = 0.45
+}
+
+private enum AudioDucking {
+    static let duckingAmount: Float32 = 0.9
 }

@@ -23,6 +23,8 @@ struct MenuBarControls: View {
 
         Toggle("Try Paste After Copying", isOn: $model.tryPasteAfterCopy)
 
+        Toggle("Reduce Speaker Volume", isOn: $model.reduceSpeakerVolumeWhileRecording)
+
         Divider()
 
         Button("Quit SayIt") {

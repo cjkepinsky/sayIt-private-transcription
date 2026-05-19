@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.regular)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.restoreSpeakerVolumeIfNeeded()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
