@@ -25,6 +25,11 @@ struct MenuBarControls: View {
 
         Toggle("Reduce Speaker Volume", isOn: $model.reduceSpeakerVolumeWhileRecording)
 
+        Toggle("Launch at Login", isOn: Binding(
+            get: { model.launchAtLoginEnabled },
+            set: { model.setLaunchAtLoginEnabled($0) }
+        ))
+
         Divider()
 
         Button("Quit SayIt") {

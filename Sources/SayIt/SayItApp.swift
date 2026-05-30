@@ -32,7 +32,51 @@ struct SayItApp: App {
             MenuBarControls()
                 .environmentObject(model)
         } label: {
-            Label("SayIt", systemImage: model.isRecording ? "waveform.circle.fill" : "mic.circle")
+            MenuBarStatusIcon(isRecording: model.isRecording)
+        }
+    }
+}
+
+private struct MenuBarStatusIcon: View {
+    let isRecording: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(backgroundGradient)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(.white.opacity(0.28), lineWidth: 0.7)
+                }
+
+            Image(systemName: isRecording ? "waveform" : "mic.fill")
+                .font(.system(size: isRecording ? 10 : 11, weight: .bold))
+                .foregroundStyle(.white)
+                .symbolRenderingMode(.monochrome)
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityLabel(isRecording ? "SayIt recording" : "SayIt")
+    }
+
+    private var backgroundGradient: LinearGradient {
+        if isRecording {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.98, green: 0.20, blue: 0.24),
+                    Color(red: 0.65, green: 0.04, blue: 0.10)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.08, green: 0.46, blue: 1.00),
+                    Color(red: 0.00, green: 0.23, blue: 0.78)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
     }
 }

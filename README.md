@@ -10,6 +10,7 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 - Record/stop from the window, menu bar, `Cmd+Shift+D`, or by pressing `Control + Command`.
 - Automatically copies the latest transcription to the clipboard and can try to paste it into the active app.
 - Can reduce speaker volume by 90% while recording, then restore the previous volume.
+- Can register itself as a macOS Login Item and launch when the user logs in.
 - Paste diagnostics show the captured target app, Accessibility status, activation result, and Cmd+V event status.
 - Persistent transcription history with configurable retention.
 - OpenAI backend using `gpt-4o-mini-transcribe` by default.

@@ -63,6 +63,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
     @Published private(set) var pasteDiagnostic = "Paste diagnostic has not run yet."
     @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
+    @Published private(set) var launchAtLoginEnabled = false
+    @Published private(set) var launchAtLoginStatusMessage = "Launch at login status has not been checked yet."
     @Published private(set) var history: [TranscriptionHistoryEntry] = []
     @Published var transcript = ""
     @Published var lastError: String?
@@ -74,6 +76,7 @@ final class AppModel: ObservableObject {
     private let historyStore = HistoryStore()
     private let pasteController = PasteController()
     private let audioDucker = AudioDucker()
+    private let launchAtLoginController = LaunchAtLoginController()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
     private var dictationTargetApplication: NSRunningApplication?
@@ -92,6 +95,7 @@ final class AppModel: ObservableObject {
         reduceSpeakerVolumeWhileRecording = defaults.object(forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) as? Bool ?? true
         historyRetention = HistoryRetention(rawValue: defaults.string(forKey: DefaultsKey.historyRetention) ?? "") ?? .oneWeek
         history = historyStore.load(retention: historyRetention)
+        refreshLaunchAtLoginStatus()
         startHotKeyMonitor()
     }
 
@@ -246,6 +250,23 @@ final class AppModel: ObservableObject {
         let report = audioDucker.restore()
         if report.status != .skipped {
             audioDuckingDiagnostic = report.displayText
+        }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        let report = launchAtLoginController.report()
+        launchAtLoginEnabled = report.isEnabled
+        launchAtLoginStatusMessage = report.message
+    }
+
+    func setLaunchAtLoginEnabled(_ isEnabled: Bool) {
+        do {
+            try launchAtLoginController.setEnabled(isEnabled)
+            refreshLaunchAtLoginStatus()
+        } catch {
+            refreshLaunchAtLoginStatus()
+            launchAtLoginStatusMessage = "Launch at login could not be updated: \(error.localizedDescription)"
+            lastError = launchAtLoginStatusMessage
         }
     }
 

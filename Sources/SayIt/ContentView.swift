@@ -128,6 +128,16 @@ struct ContentView: View {
 
                 Toggle("Reduce speaker volume by 90% while recording", isOn: $model.reduceSpeakerVolumeWhileRecording)
 
+                Toggle("Launch SayIt at login", isOn: Binding(
+                    get: { model.launchAtLoginEnabled },
+                    set: { model.setLaunchAtLoginEnabled($0) }
+                ))
+
+                Text(model.launchAtLoginStatusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
                 HStack {
                     Image(systemName: model.accessibilityTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(model.accessibilityTrusted ? .green : .orange)
