@@ -90,6 +90,21 @@ struct ContentView: View {
                     }
                 }
 
+                Picker("Microphone", selection: Binding(
+                    get: { model.selectedMicrophoneID },
+                    set: { model.selectMicrophone($0) }
+                )) {
+                    Text("System Default").tag(MicrophoneController.systemDefaultID)
+                    ForEach(model.microphoneDevices) { device in
+                        Text(device.displayName).tag(device.id)
+                    }
+                }
+
+                Text(model.microphoneStatusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
                 Toggle("Add punctuation and capitalization hints", isOn: $model.enableFormattingPrompt)
 
                 Picker("Keep history", selection: $model.historyRetention) {

@@ -8,11 +8,14 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 - Regular Dock icon plus a menu bar control.
 - Custom blue microphone Dock icon.
 - Record/stop from the window, menu bar, `Cmd+Shift+D`, or by pressing `Control + Command`.
+- Menu bar icon turns red while recording and spins while transcribing.
 - Automatically copies the latest transcription to the clipboard and can try to paste it into the active app.
+- Microphone picker in the window and menu bar, with remembered device selection and automatic restore when macOS switches input devices.
 - Can reduce speaker volume by 90% while recording, then restore the previous volume.
 - Can register itself as a macOS Login Item and launch when the user logs in.
 - Paste diagnostics show the captured target app, Accessibility status, activation result, and Cmd+V event status.
 - Persistent transcription history with configurable retention.
+- Retries transcription once when the network request times out or the connection is lost.
 - OpenAI backend using `gpt-4o-mini-transcribe` by default.
 - Local backend for an OpenAI-compatible Whisper endpoint on your LAN.
 - Polish-first prompt with support for English technical vocabulary.

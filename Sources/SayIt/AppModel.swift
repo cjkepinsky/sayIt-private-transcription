@@ -48,6 +48,13 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(reduceSpeakerVolumeWhileRecording, forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) }
     }
 
+    @Published var selectedMicrophoneID = MicrophoneController.systemDefaultID {
+        didSet {
+            defaults.set(selectedMicrophoneID, forKey: DefaultsKey.selectedMicrophoneID)
+            applySelectedMicrophoneChoice()
+        }
+    }
+
     @Published var historyRetention: HistoryRetention {
         didSet {
             defaults.set(historyRetention.rawValue, forKey: DefaultsKey.historyRetention)
@@ -65,6 +72,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var launchAtLoginStatusMessage = "Launch at login status has not been checked yet."
+    @Published private(set) var microphoneDevices: [MicrophoneDevice] = []
+    @Published private(set) var microphoneStatusMessage = "Microphone list has not been loaded yet."
     @Published private(set) var history: [TranscriptionHistoryEntry] = []
     @Published var transcript = ""
     @Published var lastError: String?
@@ -77,8 +86,10 @@ final class AppModel: ObservableObject {
     private let pasteController = PasteController()
     private let audioDucker = AudioDucker()
     private let launchAtLoginController = LaunchAtLoginController()
+    private let microphoneController = MicrophoneController()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
+    private var microphoneChangeTask: Task<Void, Never>?
     private var dictationTargetApplication: NSRunningApplication?
 
     init() {
@@ -93,9 +104,12 @@ final class AppModel: ObservableObject {
         globalHotKeyEnabled = defaults.object(forKey: DefaultsKey.globalHotKeyEnabled) as? Bool ?? true
         tryPasteAfterCopy = defaults.object(forKey: DefaultsKey.tryPasteAfterCopy) as? Bool ?? true
         reduceSpeakerVolumeWhileRecording = defaults.object(forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) as? Bool ?? true
+        selectedMicrophoneID = defaults.string(forKey: DefaultsKey.selectedMicrophoneID) ?? MicrophoneController.systemDefaultID
         historyRetention = HistoryRetention(rawValue: defaults.string(forKey: DefaultsKey.historyRetention) ?? "") ?? .oneWeek
         history = historyStore.load(retention: historyRetention)
         refreshLaunchAtLoginStatus()
+        refreshMicrophones()
+        startMicrophoneChangeMonitor()
         startHotKeyMonitor()
     }
 
@@ -144,6 +158,44 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func refreshMicrophones() {
+        do {
+            let devices = try microphoneController.availableInputDevices()
+            updateMicrophoneList(devices)
+        } catch {
+            microphoneDevices = []
+            microphoneStatusMessage = "Microphone list could not be loaded: \(error.localizedDescription)"
+        }
+    }
+
+    func selectMicrophone(_ id: String) {
+        guard selectedMicrophoneID != id else {
+            applySelectedMicrophoneChoice()
+            return
+        }
+
+        selectedMicrophoneID = id
+    }
+
+    private func updateMicrophoneList(_ devices: [MicrophoneDevice]) {
+        microphoneDevices = devices
+        microphoneStatusMessage = microphoneStatus(for: devices)
+    }
+
+    private func microphoneStatus(for devices: [MicrophoneDevice]) -> String {
+        let currentDefault = devices.first { $0.isDefault }?.name ?? "unknown"
+
+        if selectedMicrophoneID == MicrophoneController.systemDefaultID {
+            return "Using macOS system default microphone: \(currentDefault)."
+        }
+
+        if let selected = devices.first(where: { $0.id == selectedMicrophoneID }) {
+            return "Selected microphone: \(selected.name). Current macOS default: \(currentDefault)."
+        }
+
+        return "Selected microphone is not connected. SayIt will use the current system default: \(currentDefault)."
+    }
+
     func toggleRecording() async {
         if isRecording {
             await stopRecordingAndTranscribe()
@@ -168,6 +220,7 @@ final class AppModel: ObservableObject {
                 return
             }
 
+            prepareSelectedMicrophoneForRecording()
             duckSpeakerVolumeForRecording()
             try recorder.start()
             isRecording = true
@@ -336,6 +389,83 @@ final class AppModel: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    private func startMicrophoneChangeMonitor() {
+        do {
+            try microphoneController.startMonitoringInputChanges { [weak self] in
+                Task { @MainActor in
+                    self?.scheduleSelectedMicrophoneRestore()
+                }
+            }
+        } catch {
+            microphoneStatusMessage = "Microphone auto-restore could not start: \(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleSelectedMicrophoneRestore() {
+        microphoneChangeTask?.cancel()
+        microphoneChangeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self?.restoreSelectedMicrophoneAfterSystemChange()
+        }
+    }
+
+    private func restoreSelectedMicrophoneAfterSystemChange() {
+        guard selectedMicrophoneID != MicrophoneController.systemDefaultID else {
+            refreshMicrophones()
+            return
+        }
+
+        do {
+            let devices = try microphoneController.availableInputDevices()
+            updateMicrophoneList(devices)
+
+            guard devices.contains(where: { $0.id == selectedMicrophoneID }) else {
+                return
+            }
+
+            let currentDefaultID = devices.first { $0.isDefault }?.id
+            guard currentDefaultID != selectedMicrophoneID else { return }
+
+            let selected = try microphoneController.setDefaultInputDevice(uid: selectedMicrophoneID)
+            refreshMicrophones()
+            microphoneStatusMessage = "Restored selected microphone: \(selected.name)."
+        } catch {
+            microphoneStatusMessage = "Selected microphone could not be restored: \(error.localizedDescription)"
+        }
+    }
+
+    private func applySelectedMicrophoneChoice() {
+        guard selectedMicrophoneID != MicrophoneController.systemDefaultID else {
+            refreshMicrophones()
+            return
+        }
+
+        do {
+            let selected = try microphoneController.setDefaultInputDevice(uid: selectedMicrophoneID)
+            refreshMicrophones()
+            microphoneStatusMessage = "Selected microphone: \(selected.name)."
+        } catch {
+            refreshMicrophones()
+            microphoneStatusMessage = "Could not select microphone: \(error.localizedDescription)"
+            lastError = microphoneStatusMessage
+        }
+    }
+
+    private func prepareSelectedMicrophoneForRecording() {
+        guard selectedMicrophoneID != MicrophoneController.systemDefaultID else {
+            refreshMicrophones()
+            return
+        }
+
+        do {
+            let selected = try microphoneController.setDefaultInputDevice(uid: selectedMicrophoneID)
+            microphoneStatusMessage = "Recording microphone: \(selected.name)."
+        } catch {
+            microphoneStatusMessage = "Selected microphone could not be used: \(error.localizedDescription). Recording with the current system default."
+        }
+    }
+
     private func duckSpeakerVolumeForRecording() {
         guard reduceSpeakerVolumeWhileRecording else {
             audioDuckingDiagnostic = "Speaker volume reduction skipped because the setting is off."
@@ -454,6 +584,7 @@ private enum DefaultsKey {
     static let globalHotKeyEnabled = "globalHotKeyEnabled"
     static let tryPasteAfterCopy = "tryPasteAfterCopy"
     static let reduceSpeakerVolumeWhileRecording = "reduceSpeakerVolumeWhileRecording"
+    static let selectedMicrophoneID = "selectedMicrophoneID"
     static let historyRetention = "historyRetention"
 }
 
