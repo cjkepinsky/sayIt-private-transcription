@@ -177,6 +177,11 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
 
+                Text(model.transcriptionDiagnostic)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
                 VStack(alignment: .leading, spacing: 8) {
                     SectionHeader(title: "Paste diagnostics")
 

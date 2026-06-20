@@ -5,10 +5,11 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 ## Current MVP
 
 - Menu bar app with a transcript window.
-- Regular Dock icon plus a menu bar control.
-- Custom blue microphone Dock icon.
+- Custom blue microphone menu bar icon.
 - Record/stop from the window, menu bar, `Cmd+Shift+D`, or by pressing `Control + Command`.
 - Menu bar icon turns red while recording and spins while transcribing.
+- Records compressed mono `m4a` audio for faster uploads on slower connections, with WAV fallback.
+- Shows transcription timing and uploaded audio size diagnostics.
 - Automatically copies the latest transcription to the clipboard and can try to paste it into the active app.
 - Microphone picker in the window and menu bar, with remembered device selection and automatic restore when macOS switches input devices.
 - Can reduce speaker volume by 90% while recording, then restore the previous volume.

@@ -32,7 +32,11 @@ struct SayItApp: App {
             MenuBarControls()
                 .environmentObject(model)
         } label: {
-            MenuBarStatusIcon(isRecording: model.isRecording, isTranscribing: model.isTranscribing)
+            MenuBarStatusIcon(
+                isRecording: model.isRecording,
+                isTranscribing: model.isTranscribing,
+                transcribingIndicatorFrame: model.transcribingIndicatorFrame
+            )
         }
     }
 }
@@ -40,8 +44,7 @@ struct SayItApp: App {
 private struct MenuBarStatusIcon: View {
     let isRecording: Bool
     let isTranscribing: Bool
-
-    @State private var isSpinning = false
+    let transcribingIndicatorFrame: Int
 
     var body: some View {
         ZStack {
@@ -59,22 +62,12 @@ private struct MenuBarStatusIcon: View {
     private var statusGlyph: some View {
         if isTranscribing {
             Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white)
-                .symbolRenderingMode(.monochrome)
-                .rotationEffect(.degrees(isSpinning ? 360 : 0))
-                .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: isSpinning)
-                .onAppear {
-                    isSpinning = true
-                }
-                .onDisappear {
-                    isSpinning = false
-                }
+                .menuBarGlyphStyle(size: 10)
+                .rotationEffect(.degrees(Double(transcribingIndicatorFrame) * 90))
+                .animation(.linear(duration: 0.18), value: transcribingIndicatorFrame)
         } else {
             Image(systemName: isRecording ? "waveform" : "mic.fill")
-                .font(.system(size: isRecording ? 10 : 11, weight: .bold))
-                .foregroundStyle(.white)
-                .symbolRenderingMode(.monochrome)
+                .menuBarGlyphStyle(size: isRecording ? 10 : 11)
         }
     }
 
@@ -127,11 +120,20 @@ private struct MenuBarStatusIcon: View {
     }
 }
 
+private extension View {
+    func menuBarGlyphStyle(size: CGFloat) -> some View {
+        self
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(.white)
+            .symbolRenderingMode(.monochrome)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.setActivationPolicy(.accessory)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

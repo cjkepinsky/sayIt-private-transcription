@@ -28,7 +28,7 @@ final class TranscriptionClient {
             .addingFile(
                 name: "file",
                 filename: transcriptionRequest.audioURL.lastPathComponent,
-                contentType: "audio/wav",
+                contentType: audioContentType(for: transcriptionRequest.audioURL),
                 fileURL: transcriptionRequest.audioURL
             )
             .finalized()
@@ -122,6 +122,21 @@ final class TranscriptionClient {
         }
 
         return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private func audioContentType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "m4a":
+            return "audio/mp4"
+        case "wav":
+            return "audio/wav"
+        case "mp3", "mpeg", "mpga":
+            return "audio/mpeg"
+        case "webm":
+            return "audio/webm"
+        default:
+            return "application/octet-stream"
+        }
     }
 }
 

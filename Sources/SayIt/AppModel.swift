@@ -65,11 +65,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var isTranscribing = false
     @Published private(set) var statusMessage = "Ready"
+    @Published private(set) var transcribingIndicatorFrame = 0
     @Published private(set) var elapsedTimeText = "00:00"
     @Published private(set) var accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
     @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
     @Published private(set) var pasteDiagnostic = "Paste diagnostic has not run yet."
     @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
+    @Published private(set) var transcriptionDiagnostic = "Transcription timing has not run yet."
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var launchAtLoginStatusMessage = "Launch at login status has not been checked yet."
     @Published private(set) var microphoneDevices: [MicrophoneDevice] = []
@@ -89,6 +91,7 @@ final class AppModel: ObservableObject {
     private let microphoneController = MicrophoneController()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
+    private var transcribingIndicatorTimer: Timer?
     private var microphoneChangeTask: Task<Void, Never>?
     private var dictationTargetApplication: NSRunningApplication?
 
@@ -324,10 +327,17 @@ final class AppModel: ObservableObject {
     }
 
     private func transcribe(audioURL: URL) async {
-        isTranscribing = true
+        startTranscriptionProgressIndicator()
         statusMessage = "Transcribing..."
 
+        defer {
+            stopTranscriptionProgressIndicator()
+            try? FileManager.default.removeItem(at: audioURL)
+        }
+
         do {
+            let audioDescription = audioUploadDescription(for: audioURL)
+            let transcriptionStartedAt = Date()
             let prompt = PromptBuilder.makePrompt(
                 language: language,
                 technicalTerms: technicalTerms,
@@ -345,7 +355,9 @@ final class AppModel: ObservableObject {
             )
 
             let text = try await transcriptionClient.transcribe(request)
+            let transcriptionElapsed = Date().timeIntervalSince(transcriptionStartedAt)
             let insertedText = appendTranscript(text)
+            transcriptionDiagnostic = "Transcribed \(audioDescription) in \(formatDuration(transcriptionElapsed))."
 
             if insertedText.isEmpty {
                 statusMessage = "Transcription returned no text."
@@ -363,12 +375,53 @@ final class AppModel: ObservableObject {
                 }
             }
         } catch {
+            transcriptionDiagnostic = "Transcription failed after sending \(audioUploadDescription(for: audioURL))."
             statusMessage = "Transcription failed."
             lastError = error.localizedDescription
         }
+    }
 
+    private func startTranscriptionProgressIndicator() {
+        transcribingIndicatorTimer?.invalidate()
+        transcribingIndicatorFrame = 0
+        isTranscribing = true
+
+        transcribingIndicatorTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.transcribingIndicatorFrame = (self.transcribingIndicatorFrame + 1) % 4
+            }
+        }
+    }
+
+    private func stopTranscriptionProgressIndicator() {
+        transcribingIndicatorTimer?.invalidate()
+        transcribingIndicatorTimer = nil
+        transcribingIndicatorFrame = 0
         isTranscribing = false
-        try? FileManager.default.removeItem(at: audioURL)
+    }
+
+    private func audioUploadDescription(for url: URL) -> String {
+        let sizeText = audioFileSizeText(for: url)
+        let format = url.pathExtension.isEmpty ? "audio" : url.pathExtension.uppercased()
+        return "\(format), \(sizeText)"
+    }
+
+    private func audioFileSizeText(for url: URL) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber else {
+            return "unknown size"
+        }
+
+        return ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file)
+    }
+
+    private func formatDuration(_ duration: TimeInterval) -> String {
+        if duration < 10 {
+            return String(format: "%.1fs", duration)
+        }
+
+        return "\(Int(duration.rounded()))s"
     }
 
     private func appendTranscript(_ text: String) -> String {
