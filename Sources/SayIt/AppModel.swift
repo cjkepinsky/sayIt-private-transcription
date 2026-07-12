@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import Foundation
 
@@ -38,6 +39,14 @@ final class AppModel: ObservableObject {
 
     @Published var globalHotKeyEnabled: Bool {
         didSet { defaults.set(globalHotKeyEnabled, forKey: DefaultsKey.globalHotKeyEnabled) }
+    }
+
+    @Published var globalHotKey: GlobalHotKey {
+        didSet {
+            defaults.set(globalHotKey.rawValue, forKey: DefaultsKey.globalHotKey)
+            guard globalHotKeyEnabled else { return }
+            hotKeyMonitor.start(hotKey: globalHotKey)
+        }
     }
 
     @Published var tryPasteAfterCopy: Bool {
@@ -100,11 +109,12 @@ final class AppModel: ObservableObject {
         language = TranscriptionLanguage(rawValue: defaults.string(forKey: DefaultsKey.language) ?? "") ?? .polish
         openAIAPIKey = defaults.string(forKey: DefaultsKey.openAIAPIKey) ?? ""
         openAIModel = defaults.string(forKey: DefaultsKey.openAIModel) ?? "gpt-4o-mini-transcribe"
-        localEndpoint = defaults.string(forKey: DefaultsKey.localEndpoint) ?? "http://127.0.0.1:8080/v1/audio/transcriptions"
-        localModel = defaults.string(forKey: DefaultsKey.localModel) ?? "whisper-1"
+        localEndpoint = defaults.string(forKey: DefaultsKey.localEndpoint) ?? "http://127.0.0.1:50060/v1/audio/transcriptions"
+        localModel = defaults.string(forKey: DefaultsKey.localModel) ?? "large-v3-v20240930_626MB"
         technicalTerms = defaults.string(forKey: DefaultsKey.technicalTerms) ?? "MVP, API, OpenAI, Swift, macOS, backend, frontend, GitHub, pull request, Whisper, Wispr Flow"
         enableFormattingPrompt = defaults.object(forKey: DefaultsKey.enableFormattingPrompt) as? Bool ?? true
         globalHotKeyEnabled = defaults.object(forKey: DefaultsKey.globalHotKeyEnabled) as? Bool ?? true
+        globalHotKey = GlobalHotKey(rawValue: defaults.string(forKey: DefaultsKey.globalHotKey) ?? "") ?? .controlCommand
         tryPasteAfterCopy = defaults.object(forKey: DefaultsKey.tryPasteAfterCopy) as? Bool ?? true
         reduceSpeakerVolumeWhileRecording = defaults.object(forKey: DefaultsKey.reduceSpeakerVolumeWhileRecording) as? Bool ?? true
         selectedMicrophoneID = defaults.string(forKey: DefaultsKey.selectedMicrophoneID) ?? MicrophoneController.systemDefaultID
@@ -147,7 +157,7 @@ final class AppModel: ObservableObject {
 
         if isEnabled {
             accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
-            hotKeyMonitor.start()
+            hotKeyMonitor.start(hotKey: globalHotKey)
         } else {
             hotKeyMonitor.stop()
             hotKeyDiagnostic = "Hotkey monitor disabled."
@@ -157,7 +167,7 @@ final class AppModel: ObservableObject {
     func requestAccessibilityPermission() {
         accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: true)
         if globalHotKeyEnabled {
-            hotKeyMonitor.start()
+            hotKeyMonitor.start(hotKey: globalHotKey)
         }
     }
 
@@ -228,7 +238,7 @@ final class AppModel: ObservableObject {
             try recorder.start()
             isRecording = true
             recordingStartedAt = Date()
-            statusMessage = "Recording. Press Control + Command again or Stop to transcribe."
+            statusMessage = "Recording. Press \(globalHotKey.displayName) again or Stop to transcribe."
             startElapsedTimer()
         } catch {
             restoreSpeakerVolumeAfterRecording()
@@ -329,15 +339,19 @@ final class AppModel: ObservableObject {
     private func transcribe(audioURL: URL) async {
         startTranscriptionProgressIndicator()
         statusMessage = "Transcribing..."
+        var shouldRemoveAudio = true
 
         defer {
             stopTranscriptionProgressIndicator()
-            try? FileManager.default.removeItem(at: audioURL)
+            if shouldRemoveAudio {
+                try? FileManager.default.removeItem(at: audioURL)
+            }
         }
 
+        let audioDescription = audioUploadDescription(for: audioURL)
+        let transcriptionStartedAt = Date()
+
         do {
-            let audioDescription = audioUploadDescription(for: audioURL)
-            let transcriptionStartedAt = Date()
             let prompt = PromptBuilder.makePrompt(
                 language: language,
                 technicalTerms: technicalTerms,
@@ -360,7 +374,10 @@ final class AppModel: ObservableObject {
             transcriptionDiagnostic = "Transcribed \(audioDescription) in \(formatDuration(transcriptionElapsed))."
 
             if insertedText.isEmpty {
-                statusMessage = "Transcription returned no text."
+                shouldRemoveAudio = false
+                let diagnosticPath = preserveDiagnosticAudio(audioURL: audioURL, reason: "empty-transcription")
+                transcriptionDiagnostic = "Empty transcription for \(audioDescription) after \(formatDuration(transcriptionElapsed)). Diagnostic audio: \(diagnosticPath)"
+                statusMessage = "Transcription returned no text. Diagnostic audio saved."
             } else {
                 addHistoryEntry(insertedText)
                 copyTextToPasteboard(insertedText)
@@ -375,9 +392,10 @@ final class AppModel: ObservableObject {
                 }
             }
         } catch {
-            transcriptionDiagnostic = "Transcription failed after sending \(audioUploadDescription(for: audioURL))."
+            let transcriptionElapsed = Date().timeIntervalSince(transcriptionStartedAt)
+            transcriptionDiagnostic = "Transcription failed for \(audioDescription) after \(formatDuration(transcriptionElapsed))."
             statusMessage = "Transcription failed."
-            lastError = error.localizedDescription
+            lastError = "[\(formatTimestamp(Date()))] \(error.localizedDescription)"
         }
     }
 
@@ -404,7 +422,7 @@ final class AppModel: ObservableObject {
     private func audioUploadDescription(for url: URL) -> String {
         let sizeText = audioFileSizeText(for: url)
         let format = url.pathExtension.isEmpty ? "audio" : url.pathExtension.uppercased()
-        return "\(format), \(sizeText)"
+        return [format, sizeText, audioTechnicalDetails(for: url)].compactMap(\.self).joined(separator: ", ")
     }
 
     private func audioFileSizeText(for url: URL) -> String {
@@ -416,12 +434,63 @@ final class AppModel: ObservableObject {
         return ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file)
     }
 
+    private func audioTechnicalDetails(for url: URL) -> String? {
+        guard let audioFile = try? AVAudioFile(forReading: url) else {
+            return nil
+        }
+
+        let format = audioFile.processingFormat
+        let sampleRate = Int(format.sampleRate.rounded())
+        let channels = Int(format.channelCount)
+        let duration: TimeInterval = if format.sampleRate > 0 {
+            Double(audioFile.length) / format.sampleRate
+        } else {
+            0
+        }
+        return "\(formatDuration(duration)), \(sampleRate) Hz, \(channels) ch"
+    }
+
     private func formatDuration(_ duration: TimeInterval) -> String {
         if duration < 10 {
             return String(format: "%.1fs", duration)
         }
 
         return "\(Int(duration.rounded()))s"
+    }
+
+    private func formatTimestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .medium
+        formatter.locale = .current
+        return formatter.string(from: date)
+    }
+
+    private func preserveDiagnosticAudio(audioURL: URL, reason: String) -> String {
+        do {
+            let supportDirectory = try FileManager.default.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let diagnosticsDirectory = supportDirectory
+                .appendingPathComponent("SayIt", isDirectory: true)
+                .appendingPathComponent("Diagnostics", isDirectory: true)
+            try FileManager.default.createDirectory(at: diagnosticsDirectory, withIntermediateDirectories: true)
+
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            let fileExtension = audioURL.pathExtension.isEmpty ? "audio" : audioURL.pathExtension
+            let destination = diagnosticsDirectory
+                .appendingPathComponent("\(reason)-\(formatter.string(from: Date())).\(fileExtension)")
+
+            try FileManager.default.copyItem(at: audioURL, to: destination)
+            return destination.path
+        } catch {
+            return "could not save diagnostic audio: \(error.localizedDescription)"
+        }
     }
 
     private func appendTranscript(_ text: String) -> String {
@@ -635,6 +704,7 @@ private enum DefaultsKey {
     static let technicalTerms = "technicalTerms"
     static let enableFormattingPrompt = "enableFormattingPrompt"
     static let globalHotKeyEnabled = "globalHotKeyEnabled"
+    static let globalHotKey = "globalHotKey"
     static let tryPasteAfterCopy = "tryPasteAfterCopy"
     static let reduceSpeakerVolumeWhileRecording = "reduceSpeakerVolumeWhileRecording"
     static let selectedMicrophoneID = "selectedMicrophoneID"

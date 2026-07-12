@@ -134,10 +134,17 @@ struct ContentView: View {
 
                 SectionHeader(title: "Controls")
 
-                Toggle("Global hotkey: Control + Command toggles recording", isOn: $model.globalHotKeyEnabled)
+                Toggle("Global hotkey", isOn: $model.globalHotKeyEnabled)
                     .onChange(of: model.globalHotKeyEnabled) { _, newValue in
                         model.setHotKeyEnabled(newValue)
                     }
+
+                Picker("Shortcut", selection: $model.globalHotKey) {
+                    ForEach(GlobalHotKey.allCases) { hotKey in
+                        Text(hotKey.displayName).tag(hotKey)
+                    }
+                }
+                .disabled(!model.globalHotKeyEnabled)
 
                 Toggle("Try to paste after copying", isOn: $model.tryPasteAfterCopy)
 
@@ -228,7 +235,7 @@ struct ContentView: View {
                 TextField("Model name", text: $model.localModel)
                     .textFieldStyle(.roundedBorder)
 
-                Text("Use an OpenAI-compatible local endpoint, for example whisper.cpp running on your LAN.")
+                Text("Use an OpenAI-compatible local endpoint, for example WhisperKit on this Mac or whisper.cpp on your LAN.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -6,7 +6,7 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 
 - Menu bar app with a transcript window.
 - Custom blue microphone menu bar icon.
-- Record/stop from the window, menu bar, `Cmd+Shift+D`, or by pressing `Control + Command`.
+- Record/stop from the window, menu bar, `Cmd+Shift+D`, or a configurable global hotkey.
 - Menu bar icon turns red while recording and spins while transcribing.
 - Records compressed mono `m4a` audio for faster uploads on slower connections, with WAV fallback.
 - Shows transcription timing and uploaded audio size diagnostics.
@@ -17,6 +17,7 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 - Paste diagnostics show the captured target app, Accessibility status, activation result, and Cmd+V event status.
 - Persistent transcription history with configurable retention.
 - Retries transcription once when the network request times out or the connection is lost.
+- Uses short-lived transcription network sessions with fast retry to avoid stale mobile-router connections.
 - OpenAI backend using `gpt-4o-mini-transcribe` by default.
 - Local backend for an OpenAI-compatible Whisper endpoint on your LAN.
 - Polish-first prompt with support for English technical vocabulary.
@@ -59,13 +60,23 @@ Use `Keep history` to choose how long entries are retained: 1 day, 3 days, 1 wee
 
 ## Local Whisper backend
 
-Run a local Whisper server that exposes an OpenAI-compatible transcription endpoint, then set SayIt's backend to `Local Whisper`.
+Run a local Whisper server that exposes an OpenAI-compatible transcription endpoint, then set SayIt's backend to `Local Whisper`. SayIt sends `response_format=json` for this backend so it works with WhisperKit Local Server.
 
-Default endpoint:
+Recommended WhisperKit endpoint:
+
+```text
+http://127.0.0.1:50060/v1/audio/transcriptions
+```
+
+Alternative whisper.cpp-style endpoint:
 
 ```text
 http://127.0.0.1:8080/v1/audio/transcriptions
 ```
+
+Privacy note: when the endpoint is bound to `127.0.0.1`, dictation audio is sent only to the local machine. WhisperKit may need internet access to download the selected model the first time it is installed or changed; after the model is cached, transcription runs locally.
+
+If Local Whisper returns an empty transcript, SayIt retries once without the prompt. If that still returns no text, it preserves the audio in `~/Library/Application Support/SayIt/Diagnostics` for troubleshooting.
 
 For another machine on your network, replace `127.0.0.1` with that machine's IP address.
 
@@ -74,7 +85,7 @@ For another machine on your network, replace `127.0.0.1` with that machine's IP 
 SayIt needs:
 
 - Microphone permission for recording.
-- Accessibility permission may be needed for the global `Control + Command` hotkey.
+- Accessibility permission may be needed for the global hotkey.
 
 If the global hotkey does not work, open System Settings and enable SayIt under Privacy & Security > Accessibility.
 

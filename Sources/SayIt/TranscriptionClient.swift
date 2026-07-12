@@ -1,6 +1,9 @@
 import Foundation
+import OSLog
 
 final class TranscriptionClient {
+    private let logger = Logger(subsystem: "com.krzysztof.sayit", category: "transcription")
+
     func transcribe(_ transcriptionRequest: TranscriptionRequest) async throws -> String {
         if transcriptionRequest.backend == .openAI {
             let key = transcriptionRequest.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -11,7 +14,7 @@ final class TranscriptionClient {
 
         var request = URLRequest(url: transcriptionRequest.endpointURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = TranscriptionRetryPolicy.requestTimeout
 
         if let apiKey = transcriptionRequest.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -20,11 +23,26 @@ final class TranscriptionClient {
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        let body = try MultipartFormData(boundary: boundary)
+        let body = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: transcriptionRequest.prompt)
+        let (data, response) = try await uploadWithRetry(request: request, body: body)
+        let text = try parseTranscriptionResponse(data: data, response: response)
+
+        guard shouldRetryEmptyLocalResponse(text: text, transcriptionRequest: transcriptionRequest) else {
+            return text
+        }
+
+        logger.warning("Local transcription returned empty text; retrying once without prompt.")
+        let fallbackBody = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: nil)
+        let (fallbackData, fallbackResponse) = try await uploadWithRetry(request: request, body: fallbackBody)
+        return try parseTranscriptionResponse(data: fallbackData, response: fallbackResponse)
+    }
+
+    private func multipartBody(for transcriptionRequest: TranscriptionRequest, boundary: String, prompt: String?) throws -> Data {
+        try MultipartFormData(boundary: boundary)
             .addingField(name: "model", value: transcriptionRequest.model.isEmpty ? "whisper-1" : transcriptionRequest.model)
             .addingOptionalField(name: "language", value: transcriptionRequest.language.apiCode)
-            .addingOptionalField(name: "prompt", value: transcriptionRequest.prompt.isEmpty ? nil : transcriptionRequest.prompt)
-            .addingField(name: "response_format", value: "text")
+            .addingOptionalField(name: "prompt", value: prompt)
+            .addingField(name: "response_format", value: responseFormat(for: transcriptionRequest.backend))
             .addingFile(
                 name: "file",
                 filename: transcriptionRequest.audioURL.lastPathComponent,
@@ -32,10 +50,12 @@ final class TranscriptionClient {
                 fileURL: transcriptionRequest.audioURL
             )
             .finalized()
+    }
 
-        let (data, response) = try await uploadWithRetry(request: request, body: body)
-
-        return try parseTranscriptionResponse(data: data, response: response)
+    private func shouldRetryEmptyLocalResponse(text: String, transcriptionRequest: TranscriptionRequest) -> Bool {
+        transcriptionRequest.backend == .local
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !transcriptionRequest.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func uploadWithRetry(request: URLRequest, body: Data) async throws -> (Data, HTTPURLResponse) {
@@ -43,22 +63,23 @@ final class TranscriptionClient {
 
         for attempt in 1...TranscriptionRetryPolicy.maxAttempts {
             do {
-                let (data, response) = try await URLSession.shared.upload(for: request, from: body)
+                let startedAt = Date()
+                logger.info("Transcription upload attempt \(attempt, privacy: .public)/\(TranscriptionRetryPolicy.maxAttempts, privacy: .public), body \(body.count, privacy: .public) bytes, timeout \(TranscriptionRetryPolicy.requestTimeout, privacy: .public)s.")
+                let (data, httpResponse) = try await uploadOnce(request: request, body: body)
+                let elapsed = Date().timeIntervalSince(startedAt)
 
-                guard let httpResponse = response as? HTTPURLResponse else {
-                    throw SayItError.invalidResponse
-                }
+                logger.info("Transcription upload attempt \(attempt, privacy: .public) finished with HTTP \(httpResponse.statusCode, privacy: .public) in \(elapsed, format: .fixed(precision: 2), privacy: .public)s.")
 
                 guard (200..<300).contains(httpResponse.statusCode) else {
-                    let message = String(data: data, encoding: .utf8) ?? "HTTP \(httpResponse.statusCode)"
-                    let responseError = SayItError.transcriptionFailed(message)
-                    lastError = responseError
+                    let serviceError = transcriptionServiceError(data: data, statusCode: httpResponse.statusCode)
+                    lastError = serviceError.error
 
-                    guard shouldRetry(response: httpResponse, message: message, attempt: attempt) else {
-                        throw responseError
+                    guard shouldRetry(response: httpResponse, message: serviceError.message, attempt: attempt) else {
+                        throw serviceError.error
                     }
 
-                    try await Task.sleep(nanoseconds: TranscriptionRetryPolicy.retryDelayNanoseconds)
+                    logger.warning("Retrying transcription after HTTP \(httpResponse.statusCode, privacy: .public) on attempt \(attempt, privacy: .public).")
+                    try await Task.sleep(nanoseconds: retryDelayNanoseconds(for: attempt))
                     continue
                 }
 
@@ -70,11 +91,45 @@ final class TranscriptionClient {
                     throw error
                 }
 
-                try await Task.sleep(nanoseconds: TranscriptionRetryPolicy.retryDelayNanoseconds)
+                let retryReason = urlError(from: error)?.localizedDescription ?? error.localizedDescription
+                logger.warning("Retrying transcription after attempt \(attempt, privacy: .public) failed: \(retryReason, privacy: .public)")
+                try await Task.sleep(nanoseconds: retryDelayNanoseconds(for: attempt))
             }
         }
 
         throw lastError ?? SayItError.invalidResponse
+    }
+
+    private func uploadOnce(request: URLRequest, body: Data) async throws -> (Data, HTTPURLResponse) {
+        let session = URLSession(configuration: shortLivedSessionConfiguration())
+        defer { session.invalidateAndCancel() }
+
+        var attemptRequest = request
+        attemptRequest.timeoutInterval = TranscriptionRetryPolicy.requestTimeout
+        attemptRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        attemptRequest.networkServiceType = .responsiveData
+
+        let (data, response) = try await session.upload(for: attemptRequest, from: body)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw SayItError.invalidResponse
+        }
+
+        return (data, httpResponse)
+    }
+
+    private func shortLivedSessionConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = TranscriptionRetryPolicy.requestTimeout
+        configuration.timeoutIntervalForResource = TranscriptionRetryPolicy.resourceTimeout
+        configuration.waitsForConnectivity = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.httpShouldUsePipelining = false
+        configuration.allowsExpensiveNetworkAccess = true
+        configuration.allowsConstrainedNetworkAccess = true
+        return configuration
     }
 
     private func shouldRetry(error: Error, attempt: Int) -> Bool {
@@ -82,7 +137,7 @@ final class TranscriptionClient {
         guard let urlError = urlError(from: error) else { return false }
 
         switch urlError.code {
-        case .timedOut, .networkConnectionLost:
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
             return true
         default:
             return false
@@ -113,6 +168,30 @@ final class TranscriptionClient {
         return URLError(URLError.Code(rawValue: nsError.code))
     }
 
+    private func retryDelayNanoseconds(for attempt: Int) -> UInt64 {
+        let seconds = min(TranscriptionRetryPolicy.maximumRetryDelay, TranscriptionRetryPolicy.baseRetryDelay * Double(attempt))
+        return UInt64(seconds * 1_000_000_000)
+    }
+
+    private func transcriptionServiceError(data: Data, statusCode: Int) -> TranscriptionServiceError {
+        if let decoded = try? JSONDecoder().decode(OpenAIErrorResponse.self, from: data) {
+            let message = decoded.error.message
+            let code = decoded.error.code ?? ""
+            let type = decoded.error.type ?? ""
+            logger.error("Transcription service returned HTTP \(statusCode, privacy: .public), type \(type, privacy: .public), code \(code, privacy: .public), message: \(message, privacy: .public)")
+
+            if code == "input_too_large" || message.localizedCaseInsensitiveContains("too large") {
+                return TranscriptionServiceError(error: SayItError.transcriptionInputTooLarge, message: message)
+            }
+
+            return TranscriptionServiceError(error: SayItError.transcriptionFailed(message), message: message)
+        }
+
+        let message = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
+        logger.error("Transcription service returned HTTP \(statusCode, privacy: .public), message: \(message, privacy: .public)")
+        return TranscriptionServiceError(error: SayItError.transcriptionFailed(message), message: message)
+    }
+
     private func parseTranscriptionResponse(data: Data, response: HTTPURLResponse) throws -> String {
         let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
 
@@ -122,6 +201,15 @@ final class TranscriptionClient {
         }
 
         return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private func responseFormat(for backend: TranscriptionBackend) -> String {
+        switch backend {
+        case .openAI:
+            return "text"
+        case .local:
+            return "json"
+        }
     }
 
     private func audioContentType(for url: URL) -> String {
@@ -144,9 +232,28 @@ private struct OpenAITextResponse: Decodable {
     let text: String
 }
 
+private struct OpenAIErrorResponse: Decodable {
+    let error: OpenAIErrorPayload
+}
+
+private struct OpenAIErrorPayload: Decodable {
+    let message: String
+    let type: String?
+    let param: String?
+    let code: String?
+}
+
+private struct TranscriptionServiceError {
+    let error: Error
+    let message: String
+}
+
 private enum TranscriptionRetryPolicy {
-    static let maxAttempts = 2
-    static let retryDelayNanoseconds: UInt64 = 1_200_000_000
+    static let maxAttempts = 3
+    static let requestTimeout: TimeInterval = 18
+    static let resourceTimeout: TimeInterval = 40
+    static let baseRetryDelay: TimeInterval = 0.7
+    static let maximumRetryDelay: TimeInterval = 2
 }
 
 private struct MultipartFormData {

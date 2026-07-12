@@ -6,7 +6,7 @@ struct SayItApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("SayIt", id: "main") {
+        Window("SayIt", id: "main") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 860, minHeight: 620)
@@ -15,6 +15,8 @@ struct SayItApp: App {
                 }
         }
         .commands {
+            CommandGroup(replacing: .newItem) { }
+
             CommandMenu("Dictation") {
                 Button(model.isRecording ? "Stop Dictation" : "Start Dictation") {
                     Task { await model.toggleRecording() }
@@ -134,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
