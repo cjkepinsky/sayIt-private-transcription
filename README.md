@@ -46,6 +46,27 @@ You can also build from SwiftPM:
 swift build
 ```
 
+## Release installer
+
+Build a release app bundle plus distributable artifacts:
+
+```bash
+./Scripts/build-release.sh
+```
+
+The script creates:
+
+```text
+build/release/SayIt-0.1.0.dmg
+build/release/SayIt-0.1.0.zip
+build/release/SayIt-0.1.0.dmg.sha256
+build/release/SayIt-0.1.0.zip.sha256
+```
+
+The DMG is the main installer-style artifact: open it, then drag `SayIt.app` to `Applications`.
+
+This local release is ad-hoc signed but not notarized with Apple Developer ID. macOS may show an unidentified developer warning for downloaded builds until Developer ID signing and notarization are added.
+
 ## OpenAI backend
 
 1. Open SayIt.
