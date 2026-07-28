@@ -1,6 +1,14 @@
 # SayIt
 
-SayIt is a small native macOS dictation app. The current MVP records a short clip, transcribes it, shows the text in the app window, copies it to the clipboard, and can try to paste it into the active app.
+SayIt is a native macOS dictation app focused on privacy. In `Local Whisper` mode it uses an on-device WhisperKit server, so day-to-day dictation can run without an internet connection once the selected model is cached. An optional OpenAI backend is available when cloud transcription is preferred.
+
+Tested on a MacBook Pro with Apple M1 Pro and 16 GB RAM.
+
+## License
+
+SayIt is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may review, build, run, and use it for private, educational, hobby, and other noncommercial purposes.
+
+Recruiters and hiring teams may view, clone, build, and run this project solely for candidate evaluation. Commercial use, resale, redistribution as a product, offering the software as a service, or incorporation into commercial software requires explicit written permission from the author.
 
 ## Current MVP
 
@@ -18,7 +26,7 @@ SayIt is a small native macOS dictation app. The current MVP records a short cli
 - Persistent transcription history with configurable retention.
 - Retries transcription once when the network request times out or the connection is lost.
 - Uses short-lived transcription network sessions with fast retry to avoid stale mobile-router connections.
-- OpenAI backend using `gpt-4o-mini-transcribe` by default.
+- Optional OpenAI backend using `gpt-4o-mini-transcribe` by default.
 - Local backend for an OpenAI-compatible Whisper endpoint on your LAN.
 - Polish-first prompt with support for English technical vocabulary.
 - API key stored in local app preferences for this development build.
