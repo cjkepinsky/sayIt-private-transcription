@@ -89,9 +89,42 @@ Use `Keep history` to choose how long entries are retained: 1 day, 3 days, 1 wee
 
 ## Local Whisper backend
 
-Run a local Whisper server that exposes an OpenAI-compatible transcription endpoint, then set SayIt's backend to `Local Whisper`. SayIt sends `response_format=json` for this backend so it works with WhisperKit Local Server.
+The release DMG contains `SayIt.app`, but it does not bundle WhisperKit, `whisperkit-cli`, or local model files. To use offline/local transcription, install and run WhisperKit separately on the same Mac.
 
-Recommended WhisperKit endpoint:
+Install WhisperKit CLI with Homebrew:
+
+```bash
+brew install whisperkit-cli
+```
+
+Start the local WhisperKit server:
+
+```bash
+whisperkit-cli serve \
+  --model large-v3-v20240930_626MB \
+  --host 127.0.0.1 \
+  --port 50060 \
+  --without-timestamps \
+  --verbose
+```
+
+Keep that terminal session running while using SayIt. On first start, WhisperKit may download and prepare the selected model; after the model is cached, transcription runs locally.
+
+To verify that the server is listening only on the local machine:
+
+```bash
+lsof -nP -iTCP:50060 -sTCP:LISTEN
+```
+
+Expected address:
+
+```text
+127.0.0.1:50060
+```
+
+Then open SayIt and set the backend to `Local Whisper`. SayIt sends `response_format=json` for this backend so it works with WhisperKit Local Server.
+
+Use this WhisperKit endpoint:
 
 ```text
 http://127.0.0.1:50060/v1/audio/transcriptions
@@ -108,6 +141,8 @@ Privacy note: when the endpoint is bound to `127.0.0.1`, dictation audio is sent
 If Local Whisper returns an empty transcript, SayIt retries once without the prompt. If that still returns no text, it preserves the audio in `~/Library/Application Support/SayIt/Diagnostics` for troubleshooting.
 
 For another machine on your network, replace `127.0.0.1` with that machine's IP address.
+
+Future release packages may add an automated setup script or background LaunchAgent for WhisperKit, but this release keeps the local transcription server as an explicit separate install.
 
 ## Permissions
 
