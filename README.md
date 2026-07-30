@@ -31,6 +31,32 @@ Recruiters and hiring teams may view, clone, build, and run this project solely 
 - Polish-first prompt with support for English technical vocabulary.
 - API key stored in local app preferences for this development build.
 
+## Screenshots
+
+### Menu bar controls
+
+The menu bar app exposes quick actions for starting dictation, choosing the microphone, showing the transcript window, copying the latest transcript, paste automation, speaker-volume reduction, and launch-at-login.
+
+<img src="docs/screenshots/menu-bar-controls.png" alt="SayIt menu bar controls" width="720">
+
+### Local transcription window
+
+The main window shows the selected transcription backend, language, microphone, technical vocabulary hints, the current transcript, and retained transcription history.
+
+<img src="docs/screenshots/main-window-local-whisper.png" alt="SayIt main transcription window using Local Whisper" width="900">
+
+### Controls and diagnostics
+
+SayIt includes configurable shortcuts, paste automation, audio ducking, launch-at-login, Accessibility status, transcription timing, and paste diagnostics.
+
+<img src="docs/screenshots/controls-diagnostics.png" alt="SayIt controls and paste diagnostics" width="900">
+
+### Recording state
+
+During recording, SayIt shows a clear red recording state, elapsed time, and stop control while keeping previous transcript history visible.
+
+<img src="docs/screenshots/recording-state.png" alt="SayIt recording state with elapsed timer" width="900">
+
 ## Run
 
 For microphone permissions, prefer running the packaged app bundle:
