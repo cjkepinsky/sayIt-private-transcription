@@ -1,5 +1,11 @@
 import AppKit
 import ApplicationServices
+import OSLog
+
+private let hotKeyLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.krzysztof.sayit",
+    category: "HotKey"
+)
 
 final class HotKeyMonitor {
     var onHotKeyChanged: ((Bool) -> Void)?
@@ -11,6 +17,7 @@ final class HotKeyMonitor {
     private var isHotKeyActive = false
     private var isReadyForNextPress = true
     private var lastPolledStateDescription = ""
+    private var eventKeyState = KeyState.empty
     private var rearmWorkItem: DispatchWorkItem?
     private var hotKey: GlobalHotKey = .controlCommand
 
@@ -19,10 +26,20 @@ final class HotKeyMonitor {
         return AXIsProcessTrustedWithOptions(options)
     }
 
+    static func isInputMonitoringTrusted(prompt: Bool) -> Bool {
+        if prompt {
+            return CGRequestListenEventAccess()
+        }
+
+        return CGPreflightListenEventAccess()
+    }
+
     func start(hotKey: GlobalHotKey) {
         stop()
         self.hotKey = hotKey
 
+        lastPolledStateDescription = ""
+        eventKeyState = .empty
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.handle(event)
         }
@@ -32,8 +49,13 @@ final class HotKeyMonitor {
             return event
         }
 
+        let accessibilityStatus = Self.permissionStatus(Self.isAccessibilityTrusted(prompt: false))
+        let inputMonitoringStatus = Self.permissionStatus(Self.isInputMonitoringTrusted(prompt: false))
+        let diagnostic = "Hotkey monitor active. Waiting for \(hotKey.displayName). Accessibility: \(accessibilityStatus). Input Monitoring: \(inputMonitoringStatus)."
+
         startPollingKeyState()
-        publishDiagnostic("Hotkey monitor active. Waiting for \(hotKey.displayName).")
+        publishDiagnostic(diagnostic)
+        hotKeyLogger.info("Hotkey monitor started for \(hotKey.displayName, privacy: .public). Accessibility: \(accessibilityStatus, privacy: .public). Input Monitoring: \(inputMonitoringStatus, privacy: .public).")
     }
 
     func stop() {
@@ -51,6 +73,8 @@ final class HotKeyMonitor {
         rearmWorkItem = nil
         globalMonitor = nil
         localMonitor = nil
+        lastPolledStateDescription = ""
+        eventKeyState = .empty
         isReadyForNextPress = true
         setHotKeyActive(false)
     }
@@ -60,7 +84,13 @@ final class HotKeyMonitor {
     }
 
     private func handle(_ event: NSEvent) {
-        publishDiagnostic("Last modifier event: keyCode \(event.keyCode).")
+        if let modifierChange = eventKeyState.apply(event) {
+            let state = eventKeyState.isPressed(hotKey) ? "down" : "up"
+            publishDiagnostic("Last modifier event: \(modifierChange) (keyCode \(event.keyCode)). \(hotKey.displayName): \(state).")
+        } else {
+            publishDiagnostic("Last modifier event: keyCode \(event.keyCode).")
+        }
+
         pollKeyState()
     }
 
@@ -75,9 +105,10 @@ final class HotKeyMonitor {
     }
 
     private func pollKeyState() {
-        let keyState = KeyState.current()
-        let hotKeyDown = keyState.isPressed(hotKey)
-        let description = "Polled hotkey \(hotKey.displayName): \(hotKeyDown ? "down" : "up")."
+        let polledHotKeyDown = KeyState.current().isPressed(hotKey)
+        let eventHotKeyDown = eventKeyState.isPressed(hotKey)
+        let hotKeyDown = polledHotKeyDown || eventHotKeyDown
+        let description = "Hotkey \(hotKey.displayName): \(hotKeyDown ? "down" : "up") (poll: \(polledHotKeyDown ? "down" : "up"), events: \(eventHotKeyDown ? "down" : "up"))."
 
         if description != lastPolledStateDescription {
             lastPolledStateDescription = description
@@ -126,6 +157,7 @@ final class HotKeyMonitor {
         isHotKeyActive = isActive
         let action = isActive ? "on" : "off"
         publishDiagnostic("\(hotKey.displayName) toggled recording \(action).")
+        hotKeyLogger.info("Hotkey toggled recording \(action, privacy: .public).")
         DispatchQueue.main.async { [onHotKeyChanged] in
             onHotKeyChanged?(isActive)
         }
@@ -136,17 +168,23 @@ final class HotKeyMonitor {
             onDiagnosticChanged?(message)
         }
     }
+
+    private static func permissionStatus(_ isTrusted: Bool) -> String {
+        isTrusted ? "enabled" : "missing"
+    }
 }
 
 private struct KeyState {
-    let leftCommandDown: Bool
-    let rightCommandDown: Bool
-    let leftControlDown: Bool
-    let rightControlDown: Bool
-    let leftOptionDown: Bool
-    let rightOptionDown: Bool
-    let leftShiftDown: Bool
-    let rightShiftDown: Bool
+    var leftCommandDown: Bool
+    var rightCommandDown: Bool
+    var leftControlDown: Bool
+    var rightControlDown: Bool
+    var leftOptionDown: Bool
+    var rightOptionDown: Bool
+    var leftShiftDown: Bool
+    var rightShiftDown: Bool
+
+    static let empty = KeyState()
 
     static func current() -> KeyState {
         KeyState(
@@ -159,6 +197,26 @@ private struct KeyState {
             leftShiftDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.leftShift),
             rightShiftDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.rightShift)
         )
+    }
+
+    init(
+        leftCommandDown: Bool = false,
+        rightCommandDown: Bool = false,
+        leftControlDown: Bool = false,
+        rightControlDown: Bool = false,
+        leftOptionDown: Bool = false,
+        rightOptionDown: Bool = false,
+        leftShiftDown: Bool = false,
+        rightShiftDown: Bool = false
+    ) {
+        self.leftCommandDown = leftCommandDown
+        self.rightCommandDown = rightCommandDown
+        self.leftControlDown = leftControlDown
+        self.rightControlDown = rightControlDown
+        self.leftOptionDown = leftOptionDown
+        self.rightOptionDown = rightOptionDown
+        self.leftShiftDown = leftShiftDown
+        self.rightShiftDown = rightShiftDown
     }
 
     var commandDown: Bool {
@@ -190,6 +248,43 @@ private struct KeyState {
         case .controlCommandOption:
             controlDown && commandDown && optionDown
         }
+    }
+
+    mutating func apply(_ event: NSEvent) -> String? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        switch event.keyCode {
+        case KeyCode.leftCommand:
+            leftCommandDown = flags.contains(.command)
+            return label("Left Command", isDown: leftCommandDown)
+        case KeyCode.rightCommand:
+            rightCommandDown = flags.contains(.command)
+            return label("Right Command", isDown: rightCommandDown)
+        case KeyCode.leftControl:
+            leftControlDown = flags.contains(.control)
+            return label("Left Control", isDown: leftControlDown)
+        case KeyCode.rightControl:
+            rightControlDown = flags.contains(.control)
+            return label("Right Control", isDown: rightControlDown)
+        case KeyCode.leftOption:
+            leftOptionDown = flags.contains(.option)
+            return label("Left Option", isDown: leftOptionDown)
+        case KeyCode.rightOption:
+            rightOptionDown = flags.contains(.option)
+            return label("Right Option", isDown: rightOptionDown)
+        case KeyCode.leftShift:
+            leftShiftDown = flags.contains(.shift)
+            return label("Left Shift", isDown: leftShiftDown)
+        case KeyCode.rightShift:
+            rightShiftDown = flags.contains(.shift)
+            return label("Right Shift", isDown: rightShiftDown)
+        default:
+            return nil
+        }
+    }
+
+    private func label(_ name: String, isDown: Bool) -> String {
+        "\(name) \(isDown ? "down" : "up")"
     }
 }
 

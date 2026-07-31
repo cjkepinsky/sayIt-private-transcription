@@ -45,6 +45,7 @@ final class AppModel: ObservableObject {
         didSet {
             defaults.set(globalHotKey.rawValue, forKey: DefaultsKey.globalHotKey)
             guard globalHotKeyEnabled else { return }
+            refreshKeyboardPermissionStatus()
             hotKeyMonitor.start(hotKey: globalHotKey)
         }
     }
@@ -77,6 +78,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var transcribingIndicatorFrame = 0
     @Published private(set) var elapsedTimeText = "00:00"
     @Published private(set) var accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+    @Published private(set) var inputMonitoringTrusted = HotKeyMonitor.isInputMonitoringTrusted(prompt: false)
     @Published private(set) var hotKeyDiagnostic = "Hotkey monitor not started."
     @Published private(set) var pasteDiagnostic = "Paste diagnostic has not run yet."
     @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
@@ -156,7 +158,7 @@ final class AppModel: ObservableObject {
         globalHotKeyEnabled = isEnabled
 
         if isEnabled {
-            accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+            refreshKeyboardPermissionStatus()
             hotKeyMonitor.start(hotKey: globalHotKey)
         } else {
             hotKeyMonitor.stop()
@@ -166,6 +168,17 @@ final class AppModel: ObservableObject {
 
     func requestAccessibilityPermission() {
         accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: true)
+        inputMonitoringTrusted = HotKeyMonitor.isInputMonitoringTrusted(prompt: false)
+        statusMessage = accessibilityTrusted ? "Accessibility permission is enabled." : "Accessibility permission requested."
+        if globalHotKeyEnabled {
+            hotKeyMonitor.start(hotKey: globalHotKey)
+        }
+    }
+
+    func requestInputMonitoringPermission() {
+        inputMonitoringTrusted = HotKeyMonitor.isInputMonitoringTrusted(prompt: true)
+        accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+        statusMessage = inputMonitoringTrusted ? "Input Monitoring permission is enabled." : "Input Monitoring permission requested."
         if globalHotKeyEnabled {
             hotKeyMonitor.start(hotKey: globalHotKey)
         }
@@ -383,7 +396,7 @@ final class AppModel: ObservableObject {
                 copyTextToPasteboard(insertedText)
                 if tryPasteAfterCopy {
                     let pasteResult = await pasteController.tryPaste(targetApplication: dictationTargetApplication)
-                    accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+                    refreshKeyboardPermissionStatus()
                     pasteDiagnostic = pasteResult.diagnostics.displayText
                     statusMessage = statusMessage(for: pasteResult)
                 } else {
@@ -679,6 +692,11 @@ final class AppModel: ObservableObject {
 
             return url
         }
+    }
+
+    private func refreshKeyboardPermissionStatus() {
+        accessibilityTrusted = HotKeyMonitor.isAccessibilityTrusted(prompt: false)
+        inputMonitoringTrusted = HotKeyMonitor.isInputMonitoringTrusted(prompt: false)
     }
 
     private func startElapsedTimer() {

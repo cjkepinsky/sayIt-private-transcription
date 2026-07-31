@@ -83,15 +83,15 @@ Build a release app bundle plus distributable artifacts:
 The script creates:
 
 ```text
-build/release/SayIt-0.1.0.dmg
-build/release/SayIt-0.1.0.zip
-build/release/SayIt-0.1.0.dmg.sha256
-build/release/SayIt-0.1.0.zip.sha256
+build/release/SayIt-0.1.1.dmg
+build/release/SayIt-0.1.1.zip
+build/release/SayIt-0.1.1.dmg.sha256
+build/release/SayIt-0.1.1.zip.sha256
 ```
 
 The DMG is the main installer-style artifact: open it, then drag `SayIt.app` to `Applications`.
 
-This local release is ad-hoc signed but not notarized with Apple Developer ID. macOS may show an unidentified developer warning for downloaded builds until Developer ID signing and notarization are added.
+This local release is signed with the first available Apple Development identity when possible, otherwise ad-hoc signed. It is not notarized with Apple Developer ID, so macOS may show an unidentified developer warning for downloaded builds until Developer ID signing and notarization are added.
 
 ## OpenAI backend
 
@@ -175,9 +175,12 @@ Future release packages may add an automated setup script or background LaunchAg
 SayIt needs:
 
 - Microphone permission for recording.
-- Accessibility permission may be needed for the global hotkey.
+- Accessibility permission for paste automation and some global shortcut paths.
+- Input Monitoring permission for reliable global hotkey detection.
 
-If the global hotkey does not work, open System Settings and enable SayIt under Privacy & Security > Accessibility.
+If the global hotkey does not work, open System Settings and enable SayIt under Privacy & Security > Input Monitoring. If paste automation also fails, enable SayIt under Privacy & Security > Accessibility.
+
+Local builds automatically use the first available Apple Development signing identity when possible. This helps macOS keep Accessibility and Input Monitoring permissions across app updates. Set `SAYIT_CODE_SIGN_IDENTITY` before running `Scripts/package-app.sh` to force a specific identity.
 
 ## Next stage
 

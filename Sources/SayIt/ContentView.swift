@@ -174,6 +174,20 @@ struct ContentView: View {
                     Label("Request Accessibility Permission", systemImage: "keyboard")
                 }
 
+                HStack {
+                    Image(systemName: model.inputMonitoringTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(model.inputMonitoringTrusted ? .green : .orange)
+                    Text(model.inputMonitoringTrusted ? "Input Monitoring permission is enabled." : "Input Monitoring permission may be needed for the global hotkey.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    model.requestInputMonitoringPermission()
+                } label: {
+                    Label("Request Input Monitoring Permission", systemImage: "keyboard")
+                }
+
                 Text(model.hotKeyDiagnostic)
                     .font(.caption)
                     .foregroundStyle(.secondary)

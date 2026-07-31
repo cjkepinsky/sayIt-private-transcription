@@ -67,6 +67,6 @@ Release artifacts created for $APP_NAME $VERSION ($BUILD_NUMBER):
   $DMG_PATH.sha256
   $ZIP_PATH.sha256
 
-The DMG is ad-hoc signed but not notarized.
-For public distribution without Gatekeeper warnings, sign with a Developer ID certificate and notarize with Apple.
+The DMG is signed by Scripts/package-app.sh with Apple Development when available, otherwise ad-hoc.
+It is not notarized. For public distribution without Gatekeeper warnings, sign with a Developer ID certificate and notarize with Apple.
 EOF
