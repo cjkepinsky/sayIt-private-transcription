@@ -4,7 +4,7 @@ import OSLog
 final class TranscriptionClient {
     private let logger = Logger(subsystem: "com.krzysztof.sayit", category: "transcription")
 
-    func transcribe(_ transcriptionRequest: TranscriptionRequest) async throws -> String {
+    func transcribe(_ transcriptionRequest: TranscriptionRequest) async throws -> TranscriptionResult {
         if transcriptionRequest.backend == .openAI {
             let key = transcriptionRequest.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !key.isEmpty else {
@@ -22,27 +22,31 @@ final class TranscriptionClient {
 
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let responseFormat = responseFormat(for: transcriptionRequest.backend)
 
-        let body = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: transcriptionRequest.prompt)
+        let body = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: transcriptionRequest.prompt, responseFormat: responseFormat)
         let (data, response) = try await uploadWithRetry(request: request, body: body)
-        let text = try parseTranscriptionResponse(data: data, response: response)
+        let result = try parseTranscriptionResponse(data: data, response: response, responseFormat: responseFormat)
+        logMetadata(result, request: transcriptionRequest)
 
-        guard shouldRetryEmptyLocalResponse(text: text, transcriptionRequest: transcriptionRequest) else {
-            return text
+        guard shouldRetryEmptyLocalResponse(text: result.text, transcriptionRequest: transcriptionRequest) else {
+            return result
         }
 
         logger.warning("Local transcription returned empty text; retrying once without prompt.")
-        let fallbackBody = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: nil)
+        let fallbackBody = try multipartBody(for: transcriptionRequest, boundary: boundary, prompt: nil, responseFormat: responseFormat)
         let (fallbackData, fallbackResponse) = try await uploadWithRetry(request: request, body: fallbackBody)
-        return try parseTranscriptionResponse(data: fallbackData, response: fallbackResponse)
+        let fallbackResult = try parseTranscriptionResponse(data: fallbackData, response: fallbackResponse, responseFormat: responseFormat)
+        logMetadata(fallbackResult, request: transcriptionRequest)
+        return fallbackResult
     }
 
-    private func multipartBody(for transcriptionRequest: TranscriptionRequest, boundary: String, prompt: String?) throws -> Data {
+    private func multipartBody(for transcriptionRequest: TranscriptionRequest, boundary: String, prompt: String?, responseFormat: String) throws -> Data {
         try MultipartFormData(boundary: boundary)
             .addingField(name: "model", value: transcriptionRequest.model.isEmpty ? "whisper-1" : transcriptionRequest.model)
             .addingOptionalField(name: "language", value: transcriptionRequest.language.apiCode)
             .addingOptionalField(name: "prompt", value: prompt)
-            .addingField(name: "response_format", value: responseFormat(for: transcriptionRequest.backend))
+            .addingField(name: "response_format", value: responseFormat)
             .addingFile(
                 name: "file",
                 filename: transcriptionRequest.audioURL.lastPathComponent,
@@ -192,15 +196,23 @@ final class TranscriptionClient {
         return TranscriptionServiceError(error: SayItError.transcriptionFailed(message), message: message)
     }
 
-    private func parseTranscriptionResponse(data: Data, response: HTTPURLResponse) throws -> String {
+    private func parseTranscriptionResponse(data: Data, response: HTTPURLResponse, responseFormat: String) throws -> TranscriptionResult {
         let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
 
         if contentType.contains("application/json"),
            let decoded = try? JSONDecoder().decode(OpenAITextResponse.self, from: data) {
-            return decoded.text
+            return TranscriptionResult(text: decoded.text, detectedLanguageCode: decoded.language, responseFormat: responseFormat)
         }
 
-        return String(data: data, encoding: .utf8) ?? ""
+        return TranscriptionResult(text: String(data: data, encoding: .utf8) ?? "", detectedLanguageCode: nil, responseFormat: responseFormat)
+    }
+
+    private func logMetadata(_ result: TranscriptionResult, request: TranscriptionRequest) {
+        logger.info(
+            """
+            Transcription metadata: backend \(request.backend.rawValue, privacy: .public), requested language \(request.language.apiCode ?? "auto", privacy: .public), detected language \(result.detectedLanguageCode ?? "not returned", privacy: .public), response format \(result.responseFormat, privacy: .public).
+            """
+        )
     }
 
     private func responseFormat(for backend: TranscriptionBackend) -> String {
@@ -208,7 +220,7 @@ final class TranscriptionClient {
         case .openAI:
             return "text"
         case .local:
-            return "json"
+            return "verbose_json"
         }
     }
 
@@ -230,6 +242,7 @@ final class TranscriptionClient {
 
 private struct OpenAITextResponse: Decodable {
     let text: String
+    let language: String?
 }
 
 private struct OpenAIErrorResponse: Decodable {

@@ -36,18 +36,19 @@ struct PasteDiagnostics {
         [
             "Last attempt: \(attemptedAt.formatted(date: .omitted, time: .standard))",
             "Accessibility trusted: \(yesNo(accessibilityTrusted))",
-            "Target app: \(targetApplication?.displayText ?? "none")",
-            "Target source: \(usedFallbackTarget ? "frontmost fallback" : "captured at recording start")",
-            "Frontmost before activation: \(frontmostBeforeActivation?.displayText ?? "none")",
-            "Activation attempted: \(yesNo(activationAttempted))",
-            "Activation accepted: \(activationSucceeded.map(yesNo) ?? "not needed")",
-            "Frontmost before paste: \(frontmostBeforePaste?.displayText ?? "none")",
+            "Paste target app: \(targetApplication?.displayText ?? "none")",
+            "Paste target source: \(usedFallbackTarget ? "frontmost fallback" : "captured at recording start")",
+            "Frontmost app before paste activation: \(frontmostBeforeActivation?.displayText ?? "none")",
+            "Paste target activation attempted: \(yesNo(activationAttempted))",
+            "Paste target activation accepted: \(activationSucceeded.map(yesNo) ?? "not needed")",
+            "Frontmost app at paste time: \(frontmostBeforePaste?.displayText ?? "none")",
             "Clipboard text length: \(clipboardTextLength)",
             "Event source created: \(yesNo(eventSourceCreated))",
             "Key events created: down \(yesNo(keyDownEventCreated)), up \(yesNo(keyUpEventCreated))",
             "Cmd+V posted: \(yesNo(pasteShortcutPosted))",
             "Note: \(note)"
         ].joined(separator: "\n")
+            + "\nPrivacy: the app above is only the Cmd+V paste destination. SayIt does not send audio or transcript text to that app."
     }
 
     private func yesNo(_ value: Bool) -> String {
@@ -90,17 +91,17 @@ final class PasteController {
         diagnostics.targetApplication = ApplicationSnapshot.make(application)
 
         guard let application, isExternalApplication(application) else {
-            diagnostics.note = "No external target app was available. Click a text field in the target app before starting dictation."
+            diagnostics.note = "No external paste target app was available. Click a text field in the app where text should be pasted before starting dictation."
             return .noExternalTarget(diagnostics)
         }
 
         guard !application.isTerminated else {
-            diagnostics.note = "The captured target app has already terminated."
+            diagnostics.note = "The captured paste target app has already terminated."
             return .failed(diagnostics)
         }
 
         guard diagnostics.accessibilityTrusted else {
-            diagnostics.note = "SayIt is not trusted in Accessibility, so macOS is likely blocking synthetic paste events."
+            diagnostics.note = "SayIt is not trusted in Accessibility, so macOS is likely blocking synthetic Cmd+V paste events."
             return .failed(diagnostics)
         }
 
@@ -122,12 +123,12 @@ final class PasteController {
         diagnostics.frontmostBeforePaste = ApplicationSnapshot.make(NSWorkspace.shared.frontmostApplication)
 
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
-            diagnostics.note = "The target app was not frontmost when SayIt was ready to send Cmd+V."
+            diagnostics.note = "The paste target app was not frontmost when SayIt was ready to send Cmd+V."
             return .failed(diagnostics)
         }
 
         let posted = postCommandV(diagnostics: &diagnostics)
-        diagnostics.note = posted ? "Paste shortcut was posted to the current frontmost app." : "SayIt could not create the keyboard events for Cmd+V."
+        diagnostics.note = posted ? "Cmd+V paste shortcut was posted to the current frontmost app. This is paste automation only, not a transcription backend call." : "SayIt could not create the keyboard events for Cmd+V."
         return posted ? .attempted(diagnostics) : .failed(diagnostics)
     }
 

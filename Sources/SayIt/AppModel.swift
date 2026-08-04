@@ -237,7 +237,7 @@ final class AppModel: ObservableObject {
 
         do {
             dictationTargetApplication = captureDictationTargetApplication()
-            pasteDiagnostic = "Paste target captured: \(describe(application: dictationTargetApplication))"
+            pasteDiagnostic = "Paste target app captured for later Cmd+V: \(describe(application: dictationTargetApplication)). No audio or transcript is sent to this app."
             let hasPermission = await recorder.requestMicrophonePermission()
             guard hasPermission else {
                 dictationTargetApplication = nil
@@ -381,15 +381,16 @@ final class AppModel: ObservableObject {
                 prompt: prompt
             )
 
-            let text = try await transcriptionClient.transcribe(request)
+            let result = try await transcriptionClient.transcribe(request)
             let transcriptionElapsed = Date().timeIntervalSince(transcriptionStartedAt)
-            let insertedText = appendTranscript(text)
-            transcriptionDiagnostic = "Transcribed \(audioDescription) in \(formatDuration(transcriptionElapsed))."
+            let insertedText = appendTranscript(result.text)
+            let languageDiagnostic = languageDiagnostic(for: request, result: result)
+            transcriptionDiagnostic = "Transcribed \(audioDescription) in \(formatDuration(transcriptionElapsed)). \(languageDiagnostic)"
 
             if insertedText.isEmpty {
                 shouldRemoveAudio = false
                 let diagnosticPath = preserveDiagnosticAudio(audioURL: audioURL, reason: "empty-transcription")
-                transcriptionDiagnostic = "Empty transcription for \(audioDescription) after \(formatDuration(transcriptionElapsed)). Diagnostic audio: \(diagnosticPath)"
+                transcriptionDiagnostic = "Empty transcription for \(audioDescription) after \(formatDuration(transcriptionElapsed)). \(languageDiagnostic) Diagnostic audio: \(diagnosticPath)"
                 statusMessage = "Transcription returned no text. Diagnostic audio saved."
             } else {
                 addHistoryEntry(insertedText)
@@ -477,6 +478,28 @@ final class AppModel: ObservableObject {
         formatter.timeStyle = .medium
         formatter.locale = .current
         return formatter.string(from: date)
+    }
+
+    private func languageDiagnostic(for request: TranscriptionRequest, result: TranscriptionResult) -> String {
+        [
+            "Requested language: \(languageLabel(for: request.language.apiCode)).",
+            "Detected language: \(languageLabel(for: result.detectedLanguageCode)).",
+            "Response format: \(result.responseFormat)."
+        ].joined(separator: " ")
+    }
+
+    private func languageLabel(for code: String?) -> String {
+        let trimmed = code?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return "not returned" }
+
+        switch trimmed.lowercased() {
+        case "pl":
+            return "pl (Polish)"
+        case "en":
+            return "en (English)"
+        default:
+            return trimmed
+        }
     }
 
     private func preserveDiagnosticAudio(audioURL: URL, reason: String) -> String {

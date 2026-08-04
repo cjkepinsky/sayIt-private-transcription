@@ -4,6 +4,8 @@ SayIt is a native macOS dictation app focused on privacy. In `Local Whisper` mod
 
 Tested on a MacBook Pro with Apple M1 Pro and 16 GB RAM.
 
+SayIt is designed for Polish-first mixed-language dictation: Polish sentences can include English technical terms, acronyms, product names, and short phrases without forcing translation. When using a multilingual Whisper backend, `Auto` language mode can also handle other supported languages, such as German with English insertions, although Polish plus English is the primary tested workflow and quality depends on the selected model/backend.
+
 ## License
 
 SayIt is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may review, build, run, and use it for private, educational, hobby, and other noncommercial purposes.
@@ -28,7 +30,7 @@ Recruiters and hiring teams may view, clone, build, and run this project solely 
 - Uses short-lived transcription network sessions with fast retry to avoid stale mobile-router connections.
 - Optional OpenAI backend using `gpt-4o-mini-transcribe` by default.
 - Local backend for an OpenAI-compatible Whisper endpoint on your LAN.
-- Polish-first prompt with support for English technical vocabulary.
+- Polish-first mixed-language prompt with support for English technical vocabulary and acronyms.
 - API key stored in local app preferences for this development build.
 
 ## Screenshots
@@ -83,10 +85,10 @@ Build a release app bundle plus distributable artifacts:
 The script creates:
 
 ```text
-build/release/SayIt-0.1.1.dmg
-build/release/SayIt-0.1.1.zip
-build/release/SayIt-0.1.1.dmg.sha256
-build/release/SayIt-0.1.1.zip.sha256
+build/release/SayIt-0.1.2.dmg
+build/release/SayIt-0.1.2.zip
+build/release/SayIt-0.1.2.dmg.sha256
+build/release/SayIt-0.1.2.zip.sha256
 ```
 
 The DMG is the main installer-style artifact: open it, then drag `SayIt.app` to `Applications`.

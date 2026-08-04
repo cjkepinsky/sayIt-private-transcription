@@ -55,3 +55,9 @@ struct TranscriptionRequest {
     let apiKey: String?
     let prompt: String
 }
+
+struct TranscriptionResult {
+    let text: String
+    let detectedLanguageCode: String?
+    let responseFormat: String
+}
