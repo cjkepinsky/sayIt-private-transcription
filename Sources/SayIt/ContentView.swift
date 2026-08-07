@@ -252,6 +252,17 @@ struct ContentView: View {
                 Text("Use an OpenAI-compatible local endpoint, for example WhisperKit on this Mac or whisper.cpp on your LAN.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Text(model.localWhisperStatusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+
+                Button {
+                    Task { await model.checkLocalWhisperServer() }
+                } label: {
+                    Label("Check Local Whisper Server", systemImage: "bolt.horizontal.circle")
+                }
             }
         }
     }

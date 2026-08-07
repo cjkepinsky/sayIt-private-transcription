@@ -5,6 +5,7 @@ enum SayItError: LocalizedError {
     case missingOpenAIKey
     case invalidEndpointURL
     case invalidResponse
+    case localWhisperServerUnavailable(String)
     case transcriptionInputTooLarge
     case transcriptionFailed(String)
 
@@ -18,6 +19,8 @@ enum SayItError: LocalizedError {
             "The local transcription endpoint URL is invalid."
         case .invalidResponse:
             "The transcription service returned an invalid response."
+        case .localWhisperServerUnavailable(let message):
+            message
         case .transcriptionInputTooLarge:
             "Recording is too long for the selected transcription model. Try a shorter dictation, or split a long thought into a few smaller recordings."
         case .transcriptionFailed(let message):

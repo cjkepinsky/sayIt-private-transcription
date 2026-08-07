@@ -6,7 +6,17 @@ import Foundation
 @MainActor
 final class AppModel: ObservableObject {
     @Published var backend: TranscriptionBackend {
-        didSet { defaults.set(backend.rawValue, forKey: DefaultsKey.backend) }
+        didSet {
+            defaults.set(backend.rawValue, forKey: DefaultsKey.backend)
+
+            if backend == .local {
+                Task { @MainActor in
+                    await checkLocalWhisperServer(showAlertOnFailure: false)
+                }
+            } else {
+                localWhisperStatusMessage = "Local Whisper is inactive while OpenAI backend is selected."
+            }
+        }
     }
 
     @Published var language: TranscriptionLanguage {
@@ -84,6 +94,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var audioDuckingDiagnostic = "Speaker volume reduction has not run yet."
     @Published private(set) var transcriptionDiagnostic = "Transcription timing has not run yet."
     @Published private(set) var launchAtLoginEnabled = false
+    @Published private(set) var localWhisperStatusMessage = "Local Whisper server has not been checked yet."
     @Published private(set) var launchAtLoginStatusMessage = "Launch at login status has not been checked yet."
     @Published private(set) var microphoneDevices: [MicrophoneDevice] = []
     @Published private(set) var microphoneStatusMessage = "Microphone list has not been loaded yet."
@@ -99,6 +110,7 @@ final class AppModel: ObservableObject {
     private let pasteController = PasteController()
     private let audioDucker = AudioDucker()
     private let launchAtLoginController = LaunchAtLoginController()
+    private let localWhisperServerController = LocalWhisperServerController()
     private let microphoneController = MicrophoneController()
     private var recordingStartedAt: Date?
     private var elapsedTimer: Timer?
@@ -126,6 +138,12 @@ final class AppModel: ObservableObject {
         refreshMicrophones()
         startMicrophoneChangeMonitor()
         startHotKeyMonitor()
+
+        if backend == .local {
+            Task { @MainActor in
+                await checkLocalWhisperServer(showAlertOnFailure: false)
+            }
+        }
     }
 
     func startHotKeyMonitor() {
@@ -325,11 +343,19 @@ final class AppModel: ObservableObject {
         statusMessage = "History item restored and copied to clipboard."
     }
 
+    func checkLocalWhisperServer() async {
+        await checkLocalWhisperServer(showAlertOnFailure: true)
+    }
+
     func restoreSpeakerVolumeIfNeeded() {
         let report = audioDucker.restore()
         if report.status != .skipped {
             audioDuckingDiagnostic = report.displayText
         }
+    }
+
+    func stopManagedLocalWhisperServer() {
+        localWhisperServerController.stopManagedServer()
     }
 
     func refreshLaunchAtLoginStatus() {
@@ -371,12 +397,19 @@ final class AppModel: ObservableObject {
                 includeFormattingHints: enableFormattingPrompt
             )
 
+            let endpointURL = try selectedEndpointURL()
+
+            if backend == .local {
+                _ = try await ensureLocalWhisperServer(endpointURL: endpointURL, updateMainStatus: true)
+                statusMessage = "Transcribing..."
+            }
+
             let request = TranscriptionRequest(
                 audioURL: audioURL,
                 backend: backend,
                 language: language,
                 model: selectedModel,
-                endpointURL: try selectedEndpointURL(),
+                endpointURL: endpointURL,
                 apiKey: backend == .openAI ? openAIAPIKey : nil,
                 prompt: prompt
             )
@@ -411,6 +444,38 @@ final class AppModel: ObservableObject {
             statusMessage = "Transcription failed."
             lastError = "[\(formatTimestamp(Date()))] \(error.localizedDescription)"
         }
+    }
+
+    private func checkLocalWhisperServer(showAlertOnFailure: Bool) async {
+        guard backend == .local else {
+            localWhisperStatusMessage = "Local Whisper is inactive while OpenAI backend is selected."
+            return
+        }
+
+        do {
+            let endpointURL = try selectedEndpointURL()
+            _ = try await ensureLocalWhisperServer(endpointURL: endpointURL, updateMainStatus: false)
+        } catch {
+            localWhisperStatusMessage = error.localizedDescription
+            if showAlertOnFailure {
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    @discardableResult
+    private func ensureLocalWhisperServer(endpointURL: URL, updateMainStatus: Bool) async throws -> LocalWhisperServerReport {
+        localWhisperStatusMessage = "Checking Local Whisper server..."
+        if updateMainStatus {
+            statusMessage = "Checking Local Whisper server..."
+        }
+
+        let report = try await localWhisperServerController.ensureRunning(endpointURL: endpointURL, model: selectedModel)
+        localWhisperStatusMessage = report.displayText
+        if updateMainStatus, report.didStartServer {
+            statusMessage = "Local Whisper server started."
+        }
+        return report
     }
 
     private func startTranscriptionProgressIndicator() {
