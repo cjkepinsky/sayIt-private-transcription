@@ -16,6 +16,10 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
+        ),
+        .testTarget(
+            name: "SayItTests",
+            dependencies: ["SayIt"]
         )
     ]
 )

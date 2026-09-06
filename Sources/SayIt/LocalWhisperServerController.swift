@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct LocalWhisperServerReport {
@@ -9,6 +10,7 @@ struct LocalWhisperServerReport {
 final class LocalWhisperServerController {
     private var managedProcess: Process?
     private let fileManager = FileManager.default
+    private var didCheckLegacyLaunchAgent = false
 
     func ensureRunning(endpointURL: URL, model: String) async throws -> LocalWhisperServerReport {
         guard isLocalEndpoint(endpointURL) else {
@@ -18,11 +20,15 @@ final class LocalWhisperServerController {
             )
         }
 
+        let legacyMigrationMessage = disableLegacyLaunchAgentIfNeeded()
         let healthURL = try healthCheckURL(for: endpointURL)
         if await isServerReachable(healthURL) {
             return LocalWhisperServerReport(
                 didStartServer: false,
-                displayText: "Local Whisper server is running at \(displayEndpoint(endpointURL))."
+                displayText: joinedStatus(
+                    legacyMigrationMessage,
+                    "Local Whisper server is running at \(displayEndpoint(endpointURL))."
+                )
             )
         }
 
@@ -30,7 +36,10 @@ final class LocalWhisperServerController {
             if await waitUntilReachable(healthURL, timeout: LocalWhisperServerDefaults.readinessTimeout) {
                 return LocalWhisperServerReport(
                     didStartServer: false,
-                    displayText: "Local Whisper server is ready at \(displayEndpoint(endpointURL))."
+                    displayText: joinedStatus(
+                        legacyMigrationMessage,
+                        "Local Whisper server is ready at \(displayEndpoint(endpointURL))."
+                    )
                 )
             }
 
@@ -55,7 +64,10 @@ final class LocalWhisperServerController {
 
         return LocalWhisperServerReport(
             didStartServer: true,
-            displayText: "Local Whisper server started at \(displayEndpoint(endpointURL)) using \(executableURL.path)."
+            displayText: joinedStatus(
+                legacyMigrationMessage,
+                "Local Whisper server started at \(displayEndpoint(endpointURL)) using \(executableURL.path)."
+            )
         )
     }
 
@@ -63,6 +75,93 @@ final class LocalWhisperServerController {
         guard let managedProcess, managedProcess.isRunning else { return }
         managedProcess.terminate()
         self.managedProcess = nil
+    }
+
+    private func disableLegacyLaunchAgentIfNeeded() -> String? {
+        guard !didCheckLegacyLaunchAgent else { return nil }
+        didCheckLegacyLaunchAgent = true
+
+        let label = LocalWhisperServerDefaults.legacyLaunchAgentLabel
+        let domainTarget = "gui/\(getuid())/\(label)"
+        let plistURL = fileManager.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(label).plist")
+        let plistExists = fileManager.fileExists(atPath: plistURL.path)
+        let isLoaded = runLaunchctl(["print", domainTarget])?.terminationStatus == 0
+
+        guard plistExists || isLoaded else { return nil }
+
+        guard let bootoutResult = runLaunchctl(["bootout", domainTarget]) else {
+            return "SayIt found a legacy WhisperKit launcher but could not run launchctl to disable it."
+        }
+
+        let serviceWasAlreadyAbsent = bootoutResult.output.localizedCaseInsensitiveContains("could not find service")
+            || bootoutResult.output.localizedCaseInsensitiveContains("could not find specified service")
+
+        guard bootoutResult.terminationStatus == 0 || serviceWasAlreadyAbsent else {
+            let detail = bootoutResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty
+                ? "SayIt found a legacy WhisperKit launcher but launchctl could not disable it."
+                : "SayIt found a legacy WhisperKit launcher but launchctl could not disable it: \(detail)"
+        }
+
+        guard plistExists else {
+            return "SayIt disabled the legacy WhisperKit LaunchAgent to prevent duplicate server starts."
+        }
+
+        do {
+            let archiveURL = try legacyLaunchAgentArchiveURL(label: label)
+            try fileManager.moveItem(at: plistURL, to: archiveURL)
+            return "SayIt disabled and archived the legacy WhisperKit LaunchAgent to prevent duplicate server starts."
+        } catch {
+            return "SayIt disabled the legacy WhisperKit LaunchAgent, but its plist could not be archived: \(error.localizedDescription)"
+        }
+    }
+
+    private func runLaunchctl(_ arguments: [String]) -> LaunchctlResult? {
+        let process = Process()
+        let outputPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardOutput = outputPipe
+        process.standardError = outputPipe
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+            return LaunchctlResult(
+                terminationStatus: process.terminationStatus,
+                output: String(data: data, encoding: .utf8) ?? ""
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private func legacyLaunchAgentArchiveURL(label: String) throws -> URL {
+        let supportDirectory = try fileManager.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let archiveDirectory = supportDirectory
+            .appendingPathComponent("SayIt", isDirectory: true)
+            .appendingPathComponent("LegacyLaunchAgents", isDirectory: true)
+        try fileManager.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+
+        let defaultURL = archiveDirectory.appendingPathComponent("\(label).plist.disabled")
+        guard fileManager.fileExists(atPath: defaultURL.path) else { return defaultURL }
+
+        let timestamp = Int(Date().timeIntervalSince1970)
+        return archiveDirectory.appendingPathComponent("\(label).\(timestamp).plist.disabled")
+    }
+
+    private func joinedStatus(_ first: String?, _ second: String) -> String {
+        [first, second]
+            .compactMap { $0 }
+            .joined(separator: " ")
     }
 
     private func startServer(executableURL: URL, endpointURL: URL, model: String) throws {
@@ -259,6 +358,11 @@ final class LocalWhisperServerController {
     }
 }
 
+private struct LaunchctlResult {
+    let terminationStatus: Int32
+    let output: String
+}
+
 private enum LocalWhisperServerDefaults {
     static let host = "127.0.0.1"
     static let model = "large-v3-v20240930_626MB"
@@ -266,4 +370,5 @@ private enum LocalWhisperServerDefaults {
     static let readinessTimeout: TimeInterval = 180.0
     static let pollIntervalNanoseconds: UInt64 = 500_000_000
     static let localHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
+    static let legacyLaunchAgentLabel = "com.krzysztof.sayit.whisperkit"
 }

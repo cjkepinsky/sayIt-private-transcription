@@ -3,6 +3,7 @@ import Foundation
 enum GlobalHotKey: String, CaseIterable, Identifiable {
     case controlCommand
     case rightShift
+    case leftControlEscape
     case controlLeftShift
     case rightOption
     case controlOption
@@ -17,6 +18,8 @@ enum GlobalHotKey: String, CaseIterable, Identifiable {
             "Control + Command"
         case .rightShift:
             "Right Shift"
+        case .leftControlEscape:
+            "Left Control + Escape"
         case .controlLeftShift:
             "Left Control + Left Shift"
         case .rightOption:

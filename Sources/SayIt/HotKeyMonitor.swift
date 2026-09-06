@@ -40,11 +40,13 @@ final class HotKeyMonitor {
 
         lastPolledStateDescription = ""
         eventKeyState = .empty
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+        let monitoredEvents: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
+
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: monitoredEvents) { [weak self] event in
             self?.handle(event)
         }
 
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: monitoredEvents) { [weak self] event in
             self?.handle(event)
             return event
         }
@@ -86,9 +88,9 @@ final class HotKeyMonitor {
     private func handle(_ event: NSEvent) {
         if let modifierChange = eventKeyState.apply(event) {
             let state = eventKeyState.isPressed(hotKey) ? "down" : "up"
-            publishDiagnostic("Last modifier event: \(modifierChange) (keyCode \(event.keyCode)). \(hotKey.displayName): \(state).")
+            publishDiagnostic("Last keyboard event: \(modifierChange) (keyCode \(event.keyCode)). \(hotKey.displayName): \(state).")
         } else {
-            publishDiagnostic("Last modifier event: keyCode \(event.keyCode).")
+            publishDiagnostic("Last keyboard event: keyCode \(event.keyCode).")
         }
 
         pollKeyState()
@@ -105,9 +107,14 @@ final class HotKeyMonitor {
     }
 
     private func pollKeyState() {
-        let polledHotKeyDown = KeyState.current().isPressed(hotKey)
+        let polledState = KeyState.current()
+        let polledHotKeyDown = polledState.isPressed(hotKey)
         let eventHotKeyDown = eventKeyState.isPressed(hotKey)
-        let hotKeyDown = polledHotKeyDown || eventHotKeyDown
+        let hotKeyDown = HotKeyEvaluator.isPressed(
+            hotKey: hotKey,
+            polledState: polledState,
+            eventState: eventKeyState
+        )
         let description = "Hotkey \(hotKey.displayName): \(hotKeyDown ? "down" : "up") (poll: \(polledHotKeyDown ? "down" : "up"), events: \(eventHotKeyDown ? "down" : "up"))."
 
         if description != lastPolledStateDescription {
@@ -174,7 +181,13 @@ final class HotKeyMonitor {
     }
 }
 
-private struct KeyState {
+struct HotKeyEvaluator {
+    static func isPressed(hotKey: GlobalHotKey, polledState: KeyState, eventState _: KeyState) -> Bool {
+        polledState.isPressed(hotKey)
+    }
+}
+
+struct KeyState {
     var leftCommandDown: Bool
     var rightCommandDown: Bool
     var leftControlDown: Bool
@@ -183,6 +196,7 @@ private struct KeyState {
     var rightOptionDown: Bool
     var leftShiftDown: Bool
     var rightShiftDown: Bool
+    var escapeDown: Bool
 
     static let empty = KeyState()
 
@@ -195,7 +209,8 @@ private struct KeyState {
             leftOptionDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.leftOption),
             rightOptionDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.rightOption),
             leftShiftDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.leftShift),
-            rightShiftDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.rightShift)
+            rightShiftDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.rightShift),
+            escapeDown: CGEventSource.keyState(.combinedSessionState, key: KeyCode.escape)
         )
     }
 
@@ -207,7 +222,8 @@ private struct KeyState {
         leftOptionDown: Bool = false,
         rightOptionDown: Bool = false,
         leftShiftDown: Bool = false,
-        rightShiftDown: Bool = false
+        rightShiftDown: Bool = false,
+        escapeDown: Bool = false
     ) {
         self.leftCommandDown = leftCommandDown
         self.rightCommandDown = rightCommandDown
@@ -217,6 +233,7 @@ private struct KeyState {
         self.rightOptionDown = rightOptionDown
         self.leftShiftDown = leftShiftDown
         self.rightShiftDown = rightShiftDown
+        self.escapeDown = escapeDown
     }
 
     var commandDown: Bool {
@@ -237,6 +254,8 @@ private struct KeyState {
             controlDown && commandDown
         case .rightShift:
             rightShiftDown
+        case .leftControlEscape:
+            leftControlDown && escapeDown
         case .controlLeftShift:
             leftControlDown && leftShiftDown
         case .rightOption:
@@ -252,6 +271,11 @@ private struct KeyState {
 
     mutating func apply(_ event: NSEvent) -> String? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        if event.keyCode == KeyCode.escape, event.type == .keyDown || event.type == .keyUp {
+            escapeDown = event.type == .keyDown
+            return label("Escape", isDown: escapeDown)
+        }
 
         switch event.keyCode {
         case KeyCode.leftCommand:
@@ -297,6 +321,7 @@ private enum KeyCode {
     static let rightOption: CGKeyCode = 61
     static let leftShift: CGKeyCode = 56
     static let rightShift: CGKeyCode = 60
+    static let escape: CGKeyCode = 53
 }
 
 private enum Timing {

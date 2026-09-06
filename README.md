@@ -85,10 +85,10 @@ Build a release app bundle plus distributable artifacts:
 The script creates:
 
 ```text
-build/release/SayIt-0.1.3.dmg
-build/release/SayIt-0.1.3.zip
-build/release/SayIt-0.1.3.dmg.sha256
-build/release/SayIt-0.1.3.zip.sha256
+build/release/SayIt-0.1.4.dmg
+build/release/SayIt-0.1.4.zip
+build/release/SayIt-0.1.4.dmg.sha256
+build/release/SayIt-0.1.4.zip.sha256
 ```
 
 The DMG is the main installer-style artifact: open it, then drag `SayIt.app` to `Applications`.
@@ -136,6 +136,8 @@ SayIt looks for `whisperkit-cli` in the normal app environment plus common Homeb
 SayIt sends `response_format=verbose_json` for this backend so it can read WhisperKit language metadata.
 
 After a Mac restart or a cold model start, WhisperKit can spend a while on `Loading model`; SayIt waits for the local server for up to 3 minutes before reporting a connection problem.
+
+Older SayIt setups may have installed a separate `com.krzysztof.sayit.whisperkit` LaunchAgent. Current builds automatically unload and archive that legacy launcher before managing WhisperKit themselves, preventing duplicate model loads and repeated `Address already in use` failures.
 
 Manual server start, useful for debugging:
 
