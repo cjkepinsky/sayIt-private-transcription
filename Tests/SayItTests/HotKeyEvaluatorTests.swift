@@ -18,6 +18,22 @@ final class HotKeyEvaluatorTests: XCTestCase {
         )
     }
 
+    func testEventStateCanRecoverShortcutWhenPollingSeesNoShortcutKeys() {
+        let eventState = KeyState(
+            leftCommandDown: true,
+            leftControlDown: true,
+            leftOptionDown: true
+        )
+
+        XCTAssertTrue(
+            HotKeyEvaluator.isPressed(
+                hotKey: .controlCommandOption,
+                polledState: .empty,
+                eventState: eventState
+            )
+        )
+    }
+
     func testMultiModifierShortcutsIgnoreStaleEventStateWhenOnlyPartOfShortcutIsCurrentlyDown() {
         let cases: [(hotKey: GlobalHotKey, staleEventState: KeyState, currentState: KeyState)] = [
             (
@@ -93,5 +109,50 @@ final class HotKeyEvaluatorTests: XCTestCase {
                 eventState: .empty
             )
         )
+    }
+
+    func testControlAloneNeverMatchesAConfiguredShortcut() {
+        let controlOnlyStates = [
+            KeyState(leftControlDown: true),
+            KeyState(rightControlDown: true)
+        ]
+
+        for hotKey in GlobalHotKey.allCases {
+            for controlOnlyState in controlOnlyStates {
+                XCTAssertFalse(
+                    HotKeyEvaluator.isPressed(
+                        hotKey: hotKey,
+                        polledState: controlOnlyState,
+                        eventState: .empty
+                    ),
+                    "Control alone must not activate \(hotKey.displayName)."
+                )
+            }
+        }
+    }
+
+    func testHotKeyRequiresTwoConsecutivePressedSamples() {
+        var evaluator = StableHotKeyPressEvaluator()
+
+        XCTAssertFalse(evaluator.update(isPressed: true))
+        XCTAssertTrue(evaluator.update(isPressed: true))
+        XCTAssertTrue(evaluator.update(isPressed: true))
+    }
+
+    func testReleaseResetsStablePressRequirement() {
+        var evaluator = StableHotKeyPressEvaluator()
+
+        XCTAssertFalse(evaluator.update(isPressed: true))
+        XCTAssertFalse(evaluator.update(isPressed: false))
+        XCTAssertFalse(evaluator.update(isPressed: true))
+        XCTAssertTrue(evaluator.update(isPressed: true))
+    }
+
+    func testTransientPressedSampleDoesNotActivateAfterRelease() {
+        var evaluator = StableHotKeyPressEvaluator()
+
+        XCTAssertFalse(evaluator.update(isPressed: true))
+        XCTAssertFalse(evaluator.update(isPressed: false))
+        XCTAssertEqual(evaluator.consecutivePressedSamples, 0)
     }
 }

@@ -19,6 +19,7 @@ final class HotKeyMonitor {
     private var lastPolledStateDescription = ""
     private var eventKeyState = KeyState.empty
     private var rearmWorkItem: DispatchWorkItem?
+    private var stablePressEvaluator = StableHotKeyPressEvaluator()
     private var hotKey: GlobalHotKey = .controlCommand
 
     static func isAccessibilityTrusted(prompt: Bool) -> Bool {
@@ -78,6 +79,7 @@ final class HotKeyMonitor {
         lastPolledStateDescription = ""
         eventKeyState = .empty
         isReadyForNextPress = true
+        stablePressEvaluator.reset()
         setHotKeyActive(false)
     }
 
@@ -129,10 +131,12 @@ final class HotKeyMonitor {
         if isPressed {
             rearmWorkItem?.cancel()
             rearmWorkItem = nil
+            guard stablePressEvaluator.update(isPressed: true) else { return }
             triggerToggleIfReady()
             return
         }
 
+        _ = stablePressEvaluator.update(isPressed: false)
         scheduleRearmAfterStableRelease()
     }
 
@@ -182,8 +186,37 @@ final class HotKeyMonitor {
 }
 
 struct HotKeyEvaluator {
-    static func isPressed(hotKey: GlobalHotKey, polledState: KeyState, eventState _: KeyState) -> Bool {
-        polledState.isPressed(hotKey)
+    static func isPressed(hotKey: GlobalHotKey, polledState: KeyState, eventState: KeyState) -> Bool {
+        if polledState.isPressed(hotKey) {
+            return true
+        }
+
+        guard !polledState.hasAnyKeyDown(for: hotKey) else { return false }
+        return eventState.isPressed(hotKey)
+    }
+}
+
+struct StableHotKeyPressEvaluator {
+    private let requiredSamples: Int
+    private(set) var consecutivePressedSamples = 0
+
+    init(requiredSamples: Int = 2) {
+        precondition(requiredSamples > 0)
+        self.requiredSamples = requiredSamples
+    }
+
+    mutating func update(isPressed: Bool) -> Bool {
+        guard isPressed else {
+            reset()
+            return false
+        }
+
+        consecutivePressedSamples = min(consecutivePressedSamples + 1, requiredSamples)
+        return consecutivePressedSamples >= requiredSamples
+    }
+
+    mutating func reset() {
+        consecutivePressedSamples = 0
     }
 }
 
@@ -266,6 +299,27 @@ struct KeyState {
             commandDown && optionDown
         case .controlCommandOption:
             controlDown && commandDown && optionDown
+        }
+    }
+
+    func hasAnyKeyDown(for hotKey: GlobalHotKey) -> Bool {
+        switch hotKey {
+        case .controlCommand:
+            controlDown || commandDown
+        case .rightShift:
+            rightShiftDown
+        case .leftControlEscape:
+            leftControlDown || escapeDown
+        case .controlLeftShift:
+            leftControlDown || leftShiftDown
+        case .rightOption:
+            rightOptionDown
+        case .controlOption:
+            controlDown || optionDown
+        case .commandOption:
+            commandDown || optionDown
+        case .controlCommandOption:
+            controlDown || commandDown || optionDown
         }
     }
 
